@@ -298,7 +298,8 @@ export default class Updater {
   /** Every installable release, newest first, each marked installed / newer. */
   async releases(force = false) {
     const r = this.#releases;
-    if (force || !r || r.error || Date.now() - r.at > 10 * 60 * 1000) {
+    // An empty list is never reused: it may predate the first release.
+    if (force || !r || r.error || !r.list.length || Date.now() - r.at > 10 * 60 * 1000) {
       try {
         const list = MOCK ? MOCK_RELEASES : await fetchReleaseList();
         this.#releases = { at: Date.now(), list, error: null };
@@ -309,13 +310,23 @@ export default class Updater {
     }
     const current = MOCK ? (process.env.RASPICAST_MOCK_UPDATE_FROM || 'v1.0.0') : currentVersion();
     const base = baseTag(current);
+    // GitHub's feed can lag behind a just-published release: always include
+    // the latest release from the update check.
+    const list = [...this.#releases.list];
+    const latest = this.#lastCheck?.latest;
+    if (latest && parseVersion(latest.version) && !list.some((rel) => rel.version === latest.version)) {
+      list.push({ ...latest, prerelease: false });
+      list.sort((a, b) => compareVersions(b.version, a.version));
+    }
     return {
       current,
       error: this.#releases.error,
-      releases: this.#releases.list.map((rel) => ({
+      releases: list.map((rel) => ({
         ...rel,
         installed: rel.version === base,
         newer: isNewer(rel.version, current),
+        // Only a real release can be downgraded from (not "dev" or "main").
+        older: !!parseVersion(base) && compareVersions(rel.version, base) < 0,
       })),
     };
   }

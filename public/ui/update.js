@@ -173,7 +173,8 @@ export function buildVersionList(ctx) {
   const status = row({ iconName: 'refresh', label: 'Loading releases…' });
   list.append(status);
 
-  api('/api/update/releases')
+  // Always ask GitHub afresh: the user opens this to see what is out there now.
+  api('/api/update/releases?check=1')
     .then((data) => {
       const rels = data.releases || [];
       if (!rels.length) {
@@ -183,7 +184,7 @@ export function buildVersionList(ctx) {
       status.remove();
       list.append(sectionLabel(`Installed: ${data.current}`));
       for (const rel of rels) {
-        const tagText = rel.installed ? 'installed' : rel.newer ? 'newer' : 'older';
+        const tagText = rel.installed ? 'installed' : rel.newer ? 'newer' : rel.older ? 'older' : '';
         const value = [fmtDate(rel.publishedAt), tagText, rel.prerelease ? 'pre-release' : ''].filter(Boolean).join(' · ');
         const r = row({
           iconName: rel.installed ? 'check' : 'download',
@@ -191,7 +192,7 @@ export function buildVersionList(ctx) {
           value,
           chevron: true,
           onActivate: () => ctx.push(confirmInstall(ctx, {
-            version: rel.version, current: data.current, notes: rel.notes, older: !rel.installed && !rel.newer,
+            version: rel.version, current: data.current, notes: rel.notes, older: !!rel.older,
           })),
         });
         list.append(r);
