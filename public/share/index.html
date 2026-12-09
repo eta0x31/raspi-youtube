@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" class="web">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#181818" />
+    <title>RaspiCast — Screen Cast</title>
+    <link rel="stylesheet" href="/styles/tokens.css" />
+    <link rel="stylesheet" href="/styles/components.css" />
+    <link rel="stylesheet" href="/styles/web.css" />
+  </head>
+  <body>
+    <main class="web-page">
+      <header class="phead">
+        <a class="ds-button phead-back" id="back" href="/go" aria-label="Back"><i data-icon="back"></i></a>
+        <div class="phead-text">
+          <h1 class="t-h1">Screen Cast</h1>
+          <span class="sub t-caption">Share your screen to <span id="target">RaspiCast</span></span>
+        </div>
+      </header>
+      <div class="web-seg" id="modes">
+        <div class="ds-row mode sel" data-mode="movie" role="button">
+          <span class="label-2"><span class="t-body">Movie</span><span class="t-caption">Best quality</span></span>
+        </div>
+        <div class="ds-row mode" data-mode="pc" role="button">
+          <span class="label-2"><span class="t-body">Desktop</span><span class="t-caption">Lowest lag</span></span>
+        </div>
+      </div>
+      <div class="web-stack">
+        <button class="ds-button primary t-body" id="share"><i data-icon="monitor"></i><span>Share screen</span></button>
+        <button class="ds-button t-body" id="stop" hidden>Stop sharing</button>
+        <div class="web-status" id="status"></div>
+      </div>
+      <p class="web-note">
+        For sound, share a <b>browser tab</b> in Chrome or Edge and turn on
+        “Share tab audio”. Most browsers can’t capture audio from the whole desktop.
+      </p>
+    </main>
+    <script type="module">
+      import { icon } from '/ui/icons.js';
+      document.querySelectorAll('[data-icon]').forEach((e) => e.replaceWith(icon(e.dataset.icon, e.className)));
+      // Back to the hub, keeping the access code if this page was opened with one.
+      const code = new URLSearchParams(location.search).get('code');
+      if (code) document.getElementById('back').href = '/go?code=' + encodeURIComponent(code);
+      fetch('/settings').then((r) => r.json()).then((s) => {
+        if (s && s.accent) document.documentElement.setAttribute('data-accent', s.accent);
+      }).catch(() => {});
+    </script>
+    <script type="module" src="/share/share.js"></script>
+  </body>
+</html>

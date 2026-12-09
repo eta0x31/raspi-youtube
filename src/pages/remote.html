@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en" class="web">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#181818" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Remote" />
+    <title>RaspiCast — Remote</title>
+    <link rel="stylesheet" href="/styles/tokens.css" />
+    <link rel="stylesheet" href="/styles/components.css" />
+    <link rel="stylesheet" href="/styles/web.css" />
+    <style>
+      /* Phone remote. Same tokens/components as the rest of RaspiCast. */
+      .rc { gap: var(--space-300); }
+      .rc button {
+        font-family: var(--font); color: var(--text); border: 0;
+        touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+        display: flex; align-items: center; justify-content: center;
+        background-color: var(--surface-2);
+        transition: background-color var(--dur-fast) var(--ease), transform 80ms var(--ease);
+      }
+      .rc button:active, .rc button.is-pressed { background-color: var(--surface-3); transform: scale(0.96); }
+      .rc button .icon { width: 2.5rem; height: 2.5rem; color: var(--text); }
+
+      /* row of labelled keys (Back / Home / Apps, media, launch) */
+      .rc-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--space-100); }
+      .rc-key {
+        flex-direction: column; gap: var(--space-50);
+        min-height: 6.5rem; border-radius: var(--radius-lg);
+      }
+      .rc-key span { font-size: 1.3rem; font-weight: 600; color: var(--text-muted); }
+
+      /* D-pad: a round pad with four arrow zones and OK in the centre */
+      .rc-pad {
+        position: relative; width: min(100%, 30rem); aspect-ratio: 1; margin: 0 auto;
+        border-radius: 50%; background-color: var(--surface-2);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .rc-pad button { position: absolute; background: transparent; border-radius: var(--radius-lg); }
+      .rc-pad button:active, .rc-pad button.is-pressed { background-color: var(--surface-3); }
+      .rc-pad .up    { top: 2%;  left: 30%; width: 40%; height: 28%; }
+      .rc-pad .down  { bottom: 2%; left: 30%; width: 40%; height: 28%; }
+      .rc-pad .left  { left: 2%;  top: 30%; width: 28%; height: 40%; }
+      .rc-pad .right { right: 2%; top: 30%; width: 28%; height: 40%; }
+      .rc-pad button .icon { width: 3rem; height: 3rem; color: var(--text-muted); }
+      .rc-pad .ok {
+        top: 30%; left: 30%; width: 40%; height: 40%; border-radius: 50%;
+        background-color: var(--surface-3);
+        box-shadow: 0 0 0 0.2rem var(--accent);
+        font-size: 2rem; font-weight: 700; letter-spacing: 0.04em;
+      }
+      .rc-pad .ok:active, .rc-pad .ok.is-pressed { background-color: var(--accent); }
+
+      /* volume: one segmented pill */
+      .rc-seg { display: grid; grid-template-columns: 1fr 1fr 1fr; border-radius: var(--radius-pill); overflow: hidden; gap: 1px; background: var(--line); }
+      .rc-seg button { min-height: 5.5rem; border-radius: 0; }
+
+      /* text entry */
+      .rc-type { display: flex; gap: var(--space-100); }
+      .rc-type input {
+        flex: 1; min-width: 0; min-height: 5.5rem; padding: 0 var(--space-300);
+        font: inherit; font-size: 1.75rem; color: var(--text);
+        background: var(--surface-2); border: 0.15rem solid var(--line); border-radius: var(--radius-md); outline: none;
+      }
+      .rc-type input:focus { border-color: var(--accent); }
+      .rc-type button { width: 5.5rem; border-radius: var(--radius-md); }
+
+      .rc-launch .icon.yt { color: #ff3b30; }
+      .rc-launch .icon.sc { color: #4f8dff; }
+    </style>
+  </head>
+  <body>
+    <main class="web-page rc">
+      <header class="phead">
+        <a class="ds-button phead-back" id="back" href="/go" aria-label="Back"><i data-icon="back"></i></a>
+        <div class="phead-text">
+          <h1 class="t-h1">Remote</h1>
+          <span class="sub t-caption">Controlling <span id="device">RaspiCast</span></span>
+        </div>
+      </header>
+
+      <div class="rc-row">
+        <button class="rc-key" data-btn="back" aria-label="Back"><i data-icon="back"></i><span>Back</span></button>
+        <button class="rc-key" data-btn="home" aria-label="Home"><i data-icon="home"></i><span>Home</span></button>
+        <button class="rc-key" data-btn="apps" aria-label="Apps"><i data-icon="grid"></i><span>Apps</span></button>
+      </div>
+
+      <div class="rc-pad">
+        <button class="up" data-btn="up" data-repeat aria-label="Up"><i data-icon="chevronUp"></i></button>
+        <button class="left" data-btn="left" data-repeat aria-label="Left"><i data-icon="chevronLeft"></i></button>
+        <button class="ok" data-btn="ok" aria-label="OK">OK</button>
+        <button class="right" data-btn="right" data-repeat aria-label="Right"><i data-icon="chevronRight"></i></button>
+        <button class="down" data-btn="down" data-repeat aria-label="Down"><i data-icon="chevronDown"></i></button>
+      </div>
+
+      <div class="rc-row">
+        <button class="rc-key" data-btn="rewind" aria-label="Rewind"><i data-icon="rewind"></i></button>
+        <button class="rc-key" data-btn="playpause" aria-label="Play / pause"><i data-icon="playPause"></i></button>
+        <button class="rc-key" data-btn="forward" aria-label="Fast forward"><i data-icon="forward"></i></button>
+      </div>
+
+      <div class="rc-seg">
+        <button data-btn="voldown" data-repeat aria-label="Volume down"><i data-icon="minus"></i></button>
+        <button data-btn="mute" aria-label="Mute"><i data-icon="volume"></i></button>
+        <button data-btn="volup" data-repeat aria-label="Volume up"><i data-icon="plus"></i></button>
+      </div>
+
+      <form class="rc-type" id="type-form" autocomplete="off">
+        <input id="type" type="text" placeholder="Type on the TV…" enterkeyhint="send"
+               autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type on the TV" />
+        <button type="button" data-btn="backspace" data-repeat aria-label="Delete"><i data-icon="backspace"></i></button>
+      </form>
+
+      <div class="rc-row rc-launch">
+        <button class="rc-key" data-launch="tvbrowse"><i data-icon="youtube" class="yt"></i><span>YouTube</span></button>
+        <button class="rc-key" data-launch="screenshare"><i data-icon="cast" class="sc"></i><span>Screen Cast</span></button>
+      </div>
+
+      <div class="web-status err" id="status"></div>
+    </main>
+
+    <script type="module">
+      import { icon } from '/ui/icons.js';
+      document.querySelectorAll('[data-icon]').forEach((e) => e.replaceWith(icon(e.dataset.icon, e.className)));
+
+      const code = new URLSearchParams(location.search).get('code');
+      if (code) document.getElementById('back').href = '/go?code=' + encodeURIComponent(code);
+      fetch('/device').then((r) => r.json()).then((d) => {
+        if (d && d.name) document.getElementById('device').textContent = d.name;
+      }).catch(() => {});
+      fetch('/settings').then((r) => r.json()).then((s) => {
+        if (s && s.accent) document.documentElement.setAttribute('data-accent', s.accent);
+      }).catch(() => {});
+
+      const status = document.getElementById('status');
+      let statusTimer = null;
+      function showError(msg) {
+        status.textContent = msg;
+        clearTimeout(statusTimer);
+        statusTimer = setTimeout(() => { status.textContent = ''; }, 4000);
+      }
+
+      async function send(body) {
+        try {
+          const r = await fetch('/api/remote', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (r.status === 401) { location.reload(); return; } // code expired → gate
+          const j = await r.json().catch(() => ({}));
+          if (!j.ok) showError(j.error ? `TV didn't respond: ${j.error}` : "TV didn't respond");
+        } catch {
+          showError('Not connected to RaspiCast');
+        }
+      }
+
+      // Buttons fire on touch-down (no 300ms click delay); arrow/volume/delete keys
+      // repeat while held, like a real remote.
+      function bind(el, fire) {
+        let delay = null, rep = null;
+        const stop = () => {
+          clearTimeout(delay); clearInterval(rep); delay = rep = null;
+          el.classList.remove('is-pressed');
+        };
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          el.classList.add('is-pressed');
+          navigator.vibrate?.(8);
+          fire();
+          if (el.hasAttribute('data-repeat')) {
+            delay = setTimeout(() => { rep = setInterval(fire, 130); }, 420);
+          }
+        });
+        for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, stop);
+        el.addEventListener('contextmenu', (e) => e.preventDefault());
+      }
+      document.querySelectorAll('[data-btn]').forEach((el) => bind(el, () => send({ button: el.dataset.btn })));
+      document.querySelectorAll('[data-launch]').forEach((el) => bind(el, () => send({ launch: el.dataset.launch })));
+
+      // Text: every typed character goes straight to the TV's focused field (YouTube
+      // search, Wi-Fi password …); the field is cleared after each send. Enter = OK.
+      const input = document.getElementById('type');
+      // The field is always empty, so Delete never has anything to remove locally —
+      // catch it as a key (iOS reports it as keydown "Backspace") and forward it.
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace') { e.preventDefault(); send({ button: 'backspace' }); }
+      });
+      input.addEventListener('input', () => {
+        const t = input.value;
+        input.value = '';
+        if (t) send({ text: t });
+      });
+      document.getElementById('type-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        send({ button: 'ok' });
+      });
+
+      // Hardware keyboard / desktop: arrows, Enter, Escape work as remote buttons.
+      const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back' };
+      window.addEventListener('keydown', (e) => {
+        if (document.activeElement === input) return;
+        const b = KEYMAP[e.key];
+        if (b) { e.preventDefault(); send({ button: b }); }
+      });
+    </script>
+  </body>
+</html>

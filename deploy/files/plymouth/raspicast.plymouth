@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=RaspiCast
+Description=RaspiCast silent boot splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/raspicast
+ScriptFile=/usr/share/plymouth/themes/raspicast/raspicast.script

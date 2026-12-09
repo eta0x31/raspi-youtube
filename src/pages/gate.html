@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" class="web">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#181818" />
+    <title>RaspiCast — Code</title>
+    <link rel="stylesheet" href="/styles/tokens.css" />
+    <link rel="stylesheet" href="/styles/components.css" />
+    <link rel="stylesheet" href="/styles/web.css" />
+  </head>
+  <body>
+    <form class="web-page" id="form">
+      <div class="web-brand"><i data-icon="cast"></i><span>RaspiCast</span></div>
+      <div class="web-title">
+        <h1 class="t-h1">Enter code</h1>
+        <span class="sub t-caption">Type the 6-digit code shown on your TV.</span>
+      </div>
+      <div class="web-stack">
+        <input class="web-input" id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+               autocomplete="one-time-code" placeholder="······" aria-label="Code" />
+        <button class="ds-button primary t-body" id="go" type="submit" disabled>Continue</button>
+        <div class="web-status err" id="err"></div>
+      </div>
+    </form>
+    <script type="module">
+      import { icon } from '/ui/icons.js';
+      document.querySelectorAll('[data-icon]').forEach((e) => e.replaceWith(icon(e.dataset.icon, e.className)));
+      const input = document.getElementById('code');
+      const go = document.getElementById('go');
+      const err = document.getElementById('err');
+      // If we arrived here after a wrong ?code=, surface it.
+      if (new URLSearchParams(location.search).get('code')) err.textContent = 'Wrong code. Please try again.';
+      input.addEventListener('input', () => {
+        input.value = input.value.replace(/\D/g, '').slice(0, 6);
+        go.disabled = input.value.length !== 6;
+      });
+      document.getElementById('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (input.value.length !== 6) return;
+        // Reload the SAME protected path with the code; the server validates, sets a
+        // cookie and redirects to the clean URL.
+        location.href = location.pathname + '?code=' + encodeURIComponent(input.value);
+      });
+      input.focus();
+    </script>
+  </body>
+</html>

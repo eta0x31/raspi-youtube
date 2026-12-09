@@ -1,0 +1,23 @@
+node_modules/
+.DS_Store
+
+# Device data (in a source checkout the data dir is the repo root; on the Pi it
+# lives in /opt/raspicast/data)
+/.data.json
+/.settings.json
+/.access.json
+/.system.json
+/.resume.json*
+/.history.json*
+/logs/
+/.certs/
+/update.log
+*.log
+
+# Written by install.sh into each installed release
+/RELEASE
+
+# Background media is not part of the repository (see README → Background media)
+/public/backgrounds/default-*/*
+!/public/backgrounds/default-*/.gitkeep
+/backgrounds.tar.gz

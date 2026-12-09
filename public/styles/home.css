@@ -1,0 +1,249 @@
+/* RaspiCast home (idle) screen + settings panels — layout only.
+ *
+ * `#idle` is the overlay the player already shows when nothing is casting; the
+ * home UI lives inside it, so it appears/disappears with playback for free.
+ */
+
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
+body { font-family: var(--font); color: var(--text); }
+
+/* ---- overlay root -------------------------------------------------------- */
+#idle {
+  position: absolute; inset: 0; z-index: 40;
+  background: var(--bg);
+  transition: opacity var(--dur) var(--ease);
+}
+/* While casting the manager adds .hidden. opacity:0 alone does NOT stop CSS
+ * animations or free the compositor layer, so the burn-in drift kept
+ * recompositing a full-screen 1080p surface BEHIND the video — stealing GPU from
+ * decode (buffering) and starving the audio thread (dropouts). Stop every idle
+ * animation and drop the layer out of the render tree while hidden. */
+#idle.hidden { opacity: 0; pointer-events: none; }
+#idle.hidden,
+#idle.hidden .home,
+#idle.hidden #bg,
+#idle.hidden #bg * { animation: none !important; }
+/* After the fade-out transition the overlay is invisible: take it out of
+ * compositing entirely so nothing under the player costs a single frame. */
+#idle.hidden { visibility: hidden; transition: opacity var(--dur) var(--ease), visibility 0s linear var(--dur); }
+
+/* ---- dynamic background (behind everything) ------------------------------ */
+#bg { position: absolute; inset: 0; z-index: 0; background: var(--bg); }
+.bg-layer {
+  position: absolute; inset: 0;
+  background-size: cover; background-position: center;
+  opacity: 0; transition: opacity 800ms var(--ease);
+}
+.bg-layer.show { opacity: 1; }
+#bg video {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; opacity: 0; transition: opacity 800ms var(--ease);
+}
+#bg video.show { opacity: 1; }
+
+/* readability scrim: a cheap linear gradient, never a blur/backdrop-filter */
+.scrim {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.25) 0%,
+    rgba(0, 0, 0, 0) 35%,
+    rgba(0, 0, 0, 0.35) 75%,
+    rgba(0, 0, 0, 0.6) 100%
+  );
+}
+
+/* ---- home content -------------------------------------------------------- */
+.home {
+  position: absolute; inset: 0; z-index: 2;
+  padding: var(--safe);
+  display: flex; flex-direction: column;
+  /* Burn-in pixel shift. Uses steps() so the transform JUMPS to each new offset
+   * instead of interpolating 60 fps: on the Pi's GL compositor a continuously
+   * animating full-screen layer forces a 1080p recomposite every frame (~half a
+   * core on the GPU process, measured), which starves video decode + the audio
+   * thread while casting. Discrete jumps recomposite only ~once a minute — the
+   * pixels still move enough to protect the panel, at near-zero sustained cost. */
+  animation: drift 300s steps(1, end) infinite;
+  transition: opacity var(--dur) var(--ease);
+}
+/* text over a photo/video gets a soft shadow so it stays legible */
+.home.over-media { text-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.6); }
+
+.home .identity { display: flex; align-items: center; gap: var(--space-200); }
+.home .identity .icon { color: var(--text); }
+.home .spacer { flex: 1 1 auto; }
+
+/* Connection status under the RaspiCast name (connected phones / "starting…" hint) */
+.home .conns { margin-top: var(--space-200); display: flex; flex-direction: column; gap: var(--space-100); }
+.home .conn-line { display: flex; align-items: center; gap: var(--space-200); color: var(--text-muted); font-size: 1.4rem; }
+.home .conn-line .icon { width: 1.75rem; height: 1.75rem; color: var(--text-muted); }
+.home .conn-line.is-preparing { color: var(--accent-hi); font-weight: 600; }
+.home .conn-line.is-preparing .icon { color: var(--accent); }
+.home .conn-dots::after { content: '…'; animation: conn-pulse 1.1s steps(1, end) infinite; }
+@keyframes conn-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+.home .bottom {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--space-400);
+}
+.home .clockblock { display: flex; flex-direction: column; gap: var(--space-100); }
+/* Network block: three stacked lines — (1) icon + name + signal, (2) IP, (3) mDNS. */
+.home .network { display: flex; flex-direction: column; gap: var(--space-50); color: var(--text-muted); }
+.home .net-line { display: flex; align-items: center; gap: var(--space-200); }
+.home .net-line.net-sub { color: var(--text-dim); padding-left: calc(1.75rem + var(--space-200)); }
+.home .network .icon { color: var(--text-muted); width: 1.75rem; height: 1.75rem; }
+.home .network .signal { height: 1.5rem; }
+
+/* "Not connected" must never read as a quiet caption — make it a loud red pill so
+ * the state is unmissable across the room. */
+.home .network.is-offline {
+  align-self: flex-start;
+  padding: var(--space-75) var(--space-200);
+  border-radius: var(--radius-pill);
+  background-color: rgba(229, 72, 77, 0.18);
+  color: #ff8a8c;
+  font-weight: 600;
+}
+.home .network.is-offline .icon { color: #ff8a8c; }
+
+/* One QR hub card (top-right): scan to open the web hub on a phone, or OK on the
+ * remote to open Settings on the TV. Clean, single-column, no text wrapping. */
+.home .hub-card {
+  position: absolute;
+  top: var(--safe);
+  right: var(--safe);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  padding: var(--space-300);
+  width: 17rem;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%), rgba(18, 18, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 1.75rem;
+  box-shadow: 0 1.25rem 3rem rgba(0, 0, 0, 0.45);
+  text-shadow: none;
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+.home .hub-card.is-focused {
+  border-color: transparent;
+  box-shadow: 0 0 0 0.3rem var(--accent), 0 1.75rem 4rem rgba(0, 0, 0, 0.55);
+  transform: scale(1.04);
+}
+/* Card header: badge + "Settings" */
+.home .hub-head { display: flex; align-items: center; justify-content: center; gap: 0.75rem; width: 100%; }
+.home .hub-badge {
+  display: flex; align-items: center; justify-content: center;
+  flex: none;
+}
+.home .hub-badge-icon { width: 2.2rem; height: 2.2rem; color: var(--text); stroke: currentColor; }
+.home .hub-title { font-size: 1.9rem; font-weight: 700; letter-spacing: 0.01em; color: var(--text); }
+.home .hub-qr {
+  width: 100%;
+  aspect-ratio: 1;
+  background: #fff;
+  border-radius: var(--radius-sm);
+  padding: var(--space-100);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  font-size: 2rem;
+}
+.home .hub-qr svg { width: 100%; height: 100%; display: block; }
+.home .hub-info { display: flex; flex-direction: column; align-items: center; gap: var(--space-25); width: 100%; }
+.home .hub-line {
+  font-size: 1.2rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;           /* never wrap the IP / mDNS / code */
+  letter-spacing: 0.01em;
+}
+.home .hub-line.hub-code { color: var(--accent-hi); font-weight: 600; font-size: 1.35rem; }
+
+/* App tiles, bottom-right, level with the clock. Large, glassy cards with a
+ * coloured icon badge per app (YouTube red, Screen Cast = accent). */
+.home .home-apps { display: flex; gap: var(--space-400); align-self: flex-start; }
+.home .app-tile {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-200);
+  width: 17rem; height: 12.5rem;
+  padding: var(--space-300) var(--space-300) var(--space-300);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%), rgba(18, 18, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 1.75rem;
+  box-shadow: 0 1.25rem 3rem rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  text-shadow: none;
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.home .app-tile.is-focused {
+  border-color: transparent;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.08) 100%), rgba(24, 24, 30, 0.85);
+  box-shadow: 0 0 0 0.3rem var(--accent), 0 1.75rem 4rem rgba(0, 0, 0, 0.55);
+  transform: scale(1.08) translateY(-0.25rem);
+}
+.home .app-tile-badge {
+  display: flex; align-items: center; justify-content: center;
+}
+.home .app-tile[data-app="tvbrowse"] { --badge: #ff3b30; }
+.home .app-tile[data-app="screenshare"] { --badge: #4f8dff; }
+.home .app-tile-icon { width: 4.5rem; height: 4.5rem; color: var(--badge, var(--text)); stroke: currentColor; }
+.home .app-tile-label { font-size: 1.9rem; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+
+/* dim after inactivity (second burn-in guard); background keeps moving */
+#idle.dimmed .home { opacity: 0.62; }
+
+@keyframes drift {
+  0%   { transform: translate(0, 0); }
+  25%  { transform: translate(0.6%, -0.5%); }
+  50%  { transform: translate(-0.5%, 0.5%); }
+  75%  { transform: translate(0.4%, 0.5%); }
+  100% { transform: translate(0, 0); }
+}
+
+/* ---- settings panels (pushed over the home screen) ----------------------- */
+/* One centred content column (--panel-w) on every screen; the horizontal
+ * padding grows to centre it, but never drops below the overscan-safe area. */
+.screen-stack { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
+.panel {
+  --panel-w: 64rem;
+  position: absolute; inset: 0; pointer-events: auto;
+  background: var(--surface-1);
+  padding: var(--safe) max(var(--safe), calc((100% - var(--panel-w)) / 2));
+  display: flex; flex-direction: column; gap: var(--space-500);
+  opacity: 0; transform: translateY(1rem);
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.panel.show { opacity: 1; transform: translateY(0); }
+
+/* header (.phead) lives in components.css — shared with the web pages. */
+
+/* the list column. overflow-y clips box-shadow, so the 1.5rem padding (mirrored
+ * by a negative margin) gives the focus ring room without shifting alignment. */
+.panel .plist {
+  display: flex; flex-direction: column; gap: var(--space-100);
+  overflow-y: auto; scrollbar-width: none;
+  padding: 1.5rem; margin: -1.5rem;
+  scroll-padding-block: 1.5rem;
+}
+.panel .plist::-webkit-scrollbar { display: none; }
+
+/* small section label above a group of rows */
+.psection {
+  color: var(--text-dim);
+  font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: var(--space-300) var(--space-400) var(--space-50);
+}
+.plist > .psection:first-child { padding-top: 0; }
+
+/* a settings row whose control is disabled in the current mode */
+.ds-row.muted { opacity: 0.4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .home { animation: none; }
+}

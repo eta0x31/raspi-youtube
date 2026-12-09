@@ -1,0 +1,129 @@
+/* RaspiCast on the web (phone / laptop): the hub (/go), the code gate, screen
+ * share (/share) and the settings page (/config).
+ *
+ * Loaded AFTER tokens.css + components.css, so every page uses the same tokens,
+ * font, rows and buttons as the TV. This file only adapts the 10-foot UI to a
+ * pointer/touch screen:
+ *   - sizing: the TV scales rem by viewport HEIGHT; here rem tracks the WIDTH on
+ *     phones (≈9.75px on a 375px iPhone 12 mini) and is capped on big screens,
+ *     so every token keeps its proportions;
+ *   - pointer: the TV hides the cursor; the web needs it back;
+ *   - iOS safe areas (notch / home indicator).
+ */
+
+html.web {
+  font-size: clamp(9px, 2.6vw, 11px);
+  --safe: 2rem;
+  -webkit-text-size-adjust: 100%;
+}
+html.web, html.web body { background: var(--surface-1); color: var(--text); font-family: var(--font); }
+html.web * { -webkit-tap-highlight-color: transparent; }
+html.web [hidden] { display: none !important; }
+html.web, html.web * { cursor: auto; }
+html.web a, html.web button, html.web [data-focusable], html.web .ds-button { cursor: pointer; }
+/* Larger screens (tablet / laptop): a slightly bigger, fixed scale. */
+@media (min-width: 700px) { html.web { font-size: 11px; } }
+
+/* hover feedback for mouse users only (touch would leave it stuck) */
+@media (hover: hover) {
+  html.web .ds-row:hover, html.web .ds-button:hover { background-color: var(--surface-3); }
+}
+/* Touch: the focus ring is a remote-control affordance — after a tap it would
+ * linger on the tapped row. Keep only the background highlight. */
+@media (hover: none) {
+  html.web .focusable.is-focused:not(.swatch) { box-shadow: none; }
+  html.web .ds-row.is-focused { background-color: var(--surface-2); }
+  html.web .ds-row:active, html.web .ds-button:active { background-color: var(--surface-3); }
+}
+
+/* ---- simple pages (hub, gate, share): one centred column ------------------- */
+.web-page {
+  min-height: 100svh;
+  display: flex; flex-direction: column; justify-content: flex-start;
+  width: 100%; max-width: 46rem; margin: 0 auto;
+  padding:
+    calc(var(--space-400) + env(safe-area-inset-top)) calc(var(--safe) + env(safe-area-inset-right))
+    calc(var(--safe) + env(safe-area-inset-bottom)) calc(var(--safe) + env(safe-area-inset-left));
+  gap: var(--space-400);
+}
+.web-brand { display: flex; align-items: center; gap: var(--space-200); color: var(--text-muted); }
+.web-brand .icon { width: 2.25rem; height: 2.25rem; color: var(--accent); }
+.web-brand span { font-size: 1.5rem; font-weight: 600; }
+.web-title { display: flex; flex-direction: column; gap: var(--space-75); }
+.web-title .sub { color: var(--text-muted); }
+.web-stack { display: flex; flex-direction: column; gap: var(--space-100); }
+
+/* a link/row with a title + one line of description */
+a.ds-row { text-decoration: none; }
+.ds-row .label-2 { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-25); }
+.ds-row .label-2 .t-caption { color: var(--text-muted); font-weight: 400; }
+.ds-row .lead .icon { width: 2.25rem; height: 2.25rem; }
+
+/* buttons as real <button>s */
+button.ds-button { font-family: var(--font); width: 100%; justify-content: center; min-height: 5.5rem; }
+.ds-button.primary { background-color: var(--accent); color: #fff; font-weight: 600; }
+.ds-button.primary .icon { color: #fff; }
+@media (hover: hover) { html.web .ds-button.primary:hover { background-color: var(--accent-hi); } }
+.ds-button:disabled { background-color: var(--surface-3); color: var(--text-dim); cursor: default; }
+
+/* segmented choice (screen-share mode) */
+.web-seg { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-100); }
+.web-seg .ds-row { min-height: 0; padding: var(--space-200) var(--space-300); align-items: flex-start; }
+.web-seg .ds-row.sel { box-shadow: inset 0 0 0 0.2rem var(--accent); background-color: var(--surface-3); }
+
+.web-input {
+  width: 100%; min-height: 6rem;
+  font: inherit; font-size: 2.75rem; font-weight: 600; text-align: center; letter-spacing: 0.5em;
+  padding: 0 0 0 0.5em;
+  color: var(--text); background: var(--surface-2);
+  border: 0.15rem solid var(--line); border-radius: var(--radius-md); outline: none;
+  caret-color: var(--accent);
+}
+.web-input:focus { border-color: var(--accent); }
+.web-note { color: var(--text-dim); font-size: 1.35rem; line-height: 1.5; }
+.web-status { min-height: 2rem; color: var(--text-muted); font-size: 1.5rem; display: flex; align-items: center; gap: var(--space-75); }
+.web-status.live { color: #46c56a; }
+.web-status.err { color: #ff6b6e; }
+.web-status .dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; background: currentColor; }
+
+/* ---- settings page (/config): the TV panels on a phone --------------------- */
+html.web .panel {
+  --panel-w: 46rem;
+  padding:
+    calc(var(--space-400) + env(safe-area-inset-top))
+    max(calc(var(--safe) + env(safe-area-inset-right)), calc((100% - var(--panel-w)) / 2))
+    calc(var(--space-400) + env(safe-area-inset-bottom))
+    max(calc(var(--safe) + env(safe-area-inset-left)), calc((100% - var(--panel-w)) / 2));
+  gap: var(--space-400);
+}
+html.web .panel .plist { padding: 0.75rem; margin: -0.75rem; }
+html.web .net-scroll { padding: 0.75rem; width: calc(100% + 1.5rem); margin-left: -0.75rem; }
+html.web .ds-row .trail .t-value { max-width: 14rem; }
+html.web .net-current { min-height: 6rem; }
+
+/* accent colours: two columns on a phone */
+html.web .swatch-grid { grid-template-columns: repeat(2, 1fr); gap: var(--space-100); }
+@media (min-width: 700px) { html.web .swatch-grid { grid-template-columns: repeat(4, 1fr); } }
+
+/* steppers: touch targets for ◀ ▶ */
+html.web .ds-stepper .arrow { opacity: 1; color: var(--text-muted); width: 2.5rem; height: 2.5rem; padding: 0.25rem; }
+html.web .ds-stepper .val { min-width: 7rem; }
+
+/* fireplace picker */
+html.web .fp-carousel { padding: 0; gap: var(--space-75); }
+html.web .fp-screen { flex: 1 1 auto; }
+html.web .fp-arrow { width: 2.5rem; height: 2.5rem; }
+
+/* dialogs fill the width */
+html.web .ds-dialog { max-width: calc(100% - 2 * var(--safe)); padding: var(--space-400); gap: var(--space-300); }
+html.web .ds-dialog .actions .ds-button { flex: 1; justify-content: center; }
+
+/* on-screen keyboard: keys share the row width instead of a fixed size */
+html.web .kb .kb-row, html.web .kb .kb-actions { gap: var(--space-50); }
+html.web .kb .kb-planes, html.web .kb .kb-plane { gap: var(--space-75); }
+html.web .kb .kb-key { min-width: 0; flex: 1 1 0; height: 4.75rem; padding: 0; font-size: 2rem; border-radius: var(--radius-sm); }
+html.web .kb .kb-fn, html.web .kb .kb-cap { font-size: 1.4rem; }
+html.web .kb .kb-space { flex: 3 1 0; max-width: none; }
+html.web .kb .kb-submit { flex: 2.5 1 0; min-width: 0; font-size: 1.6rem; padding: 0; }
+html.web .kb .kb-field { min-height: 5.5rem; font-size: 2rem; padding: 0 var(--space-300); }
+html.web .kb .kb-caret { height: 2.25rem; }

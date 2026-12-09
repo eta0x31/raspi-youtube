@@ -1,0 +1,21 @@
+// RaspiCast silent boot splash.
+// The logo image (a 16:9 full-bleed artwork with its own dark background) is
+// SCALED to fill the whole screen so there are no visible image edges / border
+// against the black — it covers the panel edge to edge. No text, no progress bar.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+logo.image  = Image("boot-logo.png").Scale(Window.GetWidth(), Window.GetHeight());
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetX(0);
+logo.sprite.SetY(0);
+logo.sprite.SetZ(10);
+
+// Swallow boot/status messages so nothing is printed over the logo.
+fun message_callback(text) { }
+Plymouth.SetMessageFunction(message_callback);
+
+// Keep the logo visible at full opacity throughout boot.
+fun display_normal_callback() { logo.sprite.SetOpacity(1); }
+Plymouth.SetDisplayNormalFunction(display_normal_callback);

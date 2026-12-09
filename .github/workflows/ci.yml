@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Syntax check
+        run: for f in src/*.js public/ui/*.js public/apps/*.js public/player/*.js; do node --check "$f"; done
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning install.sh deploy/*.sh dev/*.sh scripts/*.sh pi/pi-kiosk.sh pi/raspicast-cec.sh pi/raspicast-wifi pi/raspicast-update-ctl

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# raspicast-update-ctl — root helper for the in-app updater.
+#
+# The receiver runs as an unprivileged user; it calls this helper through
+# passwordless sudo (/etc/sudoers.d/010-raspicast, written by deploy/setup.sh)
+# for exactly two things:
+#
+#   raspicast-update-ctl start <version>   install a release ("latest", "main"
+#                                          or a tag such as v1.2.0) in the
+#                                          background as raspicast-update@<version>
+#   raspicast-update-ctl reboot            reboot (after boot settings changed)
+set -euo pipefail
+
+case "${1:-}" in
+  start)
+    version="${2:-latest}"
+    # Release tags only — this also makes it a valid systemd instance name.
+    if ! [[ "$version" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+      echo "invalid version: $version" >&2
+      exit 2
+    fi
+    if systemctl list-units --no-legend --plain --state=activating,active 'raspicast-update@*' | grep -q .; then
+      echo "an update is already running" >&2
+      exit 3
+    fi
+    exec systemctl start --no-block "raspicast-update@${version}.service"
+    ;;
+  reboot)
+    exec systemctl reboot
+    ;;
+  *)
+    echo "usage: raspicast-update-ctl {start <version>|reboot}" >&2
+    exit 1
+    ;;
+esac

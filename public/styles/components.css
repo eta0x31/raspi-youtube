@@ -1,0 +1,444 @@
+/* RaspiCast reusable components — the kit every screen is built from.
+ *
+ * Interaction (D-pad move, OK, Back, adjust mode) is owned by the FocusManager in
+ * ui/focus.js; this file is purely the look. Focus state is applied as the
+ * `.is-focused` class by the manager, never relying on the native :focus ring.
+ *
+ * Only `transform` and `opacity` (plus box-shadow for the ring) animate, so the
+ * Pi's GPU is never asked to do layout work on a transition.
+ */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+*, *::before, *::after { cursor: none; } /* appliance: no pointer, ever */
+
+/* ---- focus treatment (the three reinforcing signals from the concept) ----- */
+.focusable {
+  transition:
+    transform var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+  will-change: transform;
+}
+.focusable.is-focused {
+  /* a bold accent ring plus a thin dark separator so focus reads on ANY
+   * background (dark surface or a bright wallpaper). Two flat rings, no blur. */
+  box-shadow: 0 0 0 0.3125rem var(--accent), 0 0 0 0.5rem rgba(0, 0, 0, 0.55);
+}
+/* Full-width rows: only background change, no scale — scale(1.04) on a 1800px+ row
+ * overflows by ~36px per side, blowing past the plist's clip boundary. */
+.ds-row.is-focused {
+  background-color: var(--surface-3);
+}
+/* Compact elements get scale because their overflow stays manageable. */
+.ds-button.is-focused {
+  transform: scale(1.04);
+  background-color: var(--surface-3);
+}
+/* a value in "adjust mode" (OK pressed on a stepper/slider) gets a stronger ring */
+.focusable.is-adjust {
+  box-shadow: 0 0 0 0.25rem var(--accent-hi);
+}
+
+/* ---- icon ---------------------------------------------------------------- */
+.icon {
+  width: 2rem; height: 2rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.icon.lg { width: 2.5rem; height: 2.5rem; }
+
+/* ---- button -------------------------------------------------------------- */
+.ds-button {
+  display: inline-flex; align-items: center; gap: var(--space-100);
+  padding: var(--space-200) var(--space-400);
+  border: 0; border-radius: var(--radius-md);
+  background-color: var(--surface-2); color: var(--text);
+  font-family: var(--font);
+}
+.ds-button .icon { color: var(--text-muted); }
+.ds-button.ds-button-sm { padding: var(--space-75) var(--space-300); font-size: 1.5rem; gap: var(--space-75); border-radius: var(--radius-pill); }
+.ds-button.ds-button-sm .icon { width: 1.5rem; height: 1.5rem; }
+.ds-button.is-focused .icon { color: var(--text); }
+
+/* ---- page header: [←] Title / subtitle ---------------------------------
+ * A grid so the back button is centred on the TITLE line (not on the whole
+ * title + subtitle block); the subtitle sits underneath, aligned with the title.
+ * .phead-text is display:contents so title and subtitle are grid items. */
+.phead {
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  align-items: center; column-gap: var(--space-300); row-gap: var(--space-50);
+  flex: none;
+}
+.phead-text { display: contents; }
+.phead > .t-h1, .phead-text > .t-h1 { grid-column: 2; grid-row: 1; }
+.phead-text > .sub { grid-column: 2; grid-row: 2; color: var(--text-muted); }
+.phead-back {
+  grid-column: 1; grid-row: 1;
+  width: 4rem; height: 4rem; padding: 0;
+  justify-content: center; border-radius: var(--radius-pill);
+  text-decoration: none;
+}
+.phead-back span:empty { display: none; }
+.phead-back .icon { width: 2rem; height: 2rem; }
+
+/* ---- list item / settings row ------------------------------------------- */
+.ds-row {
+  display: flex; align-items: center; gap: var(--space-300);
+  width: 100%; min-height: 5.5rem;
+  padding: var(--space-200) var(--space-400);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2); color: var(--text);
+}
+.ds-row .lead { color: var(--text-muted); display: flex; }
+.ds-row.is-focused .lead { color: var(--text); }
+.ds-row .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-row .trail .t-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22rem; }
+.ds-row .trail {
+  display: flex; align-items: center; gap: var(--space-200);
+  color: var(--text-muted); min-width: 0; flex: 0 1 auto;
+}
+.ds-row .chevron { color: var(--text-dim); }
+.ds-row.is-focused .chevron { color: var(--text-muted); }
+
+/* ---- toggle -------------------------------------------------------------- */
+.ds-toggle {
+  position: relative; width: 4.25rem; height: 2.25rem; flex: none;
+  border-radius: var(--radius-pill); background-color: var(--surface-3);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.ds-toggle::after {
+  content: ""; position: absolute; top: 0.3125rem; left: 0.3125rem;
+  width: 1.625rem; height: 1.625rem; border-radius: 50%;
+  background-color: var(--text);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.ds-toggle.on { background-color: var(--accent); }
+.ds-toggle.on::after { transform: translateX(2rem); }
+
+/* ---- stepper (a value cycled with Left/Right in adjust mode) -------------- */
+.ds-stepper { display: flex; align-items: center; gap: var(--space-100); }
+.ds-stepper .arrow {
+  color: var(--text-dim); opacity: 0.6;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.ds-row.is-adjust .ds-stepper .arrow { opacity: 1; color: var(--accent-hi); }
+.ds-stepper .val { color: var(--text); min-width: 8rem; text-align: center; white-space: nowrap; }
+
+/* ---- accent swatch (Appearance page) ------------------------------------- */
+.swatch-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-300); width: 100%;
+}
+.swatch {
+  position: relative; height: 6.5rem; border-radius: var(--radius-md);
+  background-color: var(--sw, var(--accent));
+  display: flex; align-items: flex-end;
+  padding: var(--space-200);
+}
+.swatch .name { color: #000; font-weight: 600; opacity: 0.85; }
+/* the focus ring on a coloured swatch is white, so it reads on any hue */
+.swatch.is-focused { box-shadow: 0 0 0 0.25rem #ffffff; transform: scale(1.06); }
+.swatch .tick {
+  position: absolute; top: var(--space-200); right: var(--space-200);
+  width: 2rem; height: 2rem; color: #000; opacity: 0;
+}
+.swatch.selected .tick { opacity: 1; }
+
+/* ---- fireplace picker (carousel) ----------------------------------------- */
+/* ◀  [ preview ]  ▶  — one focusable element; Left/Right pages, OK picks. */
+.fp-carousel {
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  gap: var(--space-200); padding: var(--space-200);
+  border-radius: var(--radius-lg);
+  transform: none; /* don't scale: the preview is large */
+}
+.fp-carousel.is-focused { box-shadow: 0 0 0 0.25rem var(--accent), 0 0 0 0.4375rem rgba(0, 0, 0, 0.55); }
+.fp-arrow { flex: none; width: 3rem; height: 3rem; color: var(--text-muted); }
+.fp-carousel.is-focused .fp-arrow { color: var(--text); }
+
+/* a 16:9 "screen" mirroring the home/idle layout. The height comes from a
+ * padding-top ratio box (NOT aspect-ratio) so a flex parent can never compress it
+ * out of 16:9; the video is object-fit:contain so the WHOLE clip is always shown,
+ * never cropped. */
+.fp-screen {
+  flex: 0 1 44rem; position: relative;
+  border-radius: var(--radius-md); overflow: hidden;
+  background-color: #000;
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45);
+}
+.fp-screen::before { content: ''; display: block; padding-top: 56.25%; } /* 16:9 */
+.fp-screen-video {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; display: block;
+}
+.fp-meta { flex: none; text-align: center; color: var(--text-muted); margin-top: var(--space-100); }
+.fp-screen-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.25) 0%,
+    rgba(0, 0, 0, 0) 35%,
+    rgba(0, 0, 0, 0.35) 75%,
+    rgba(0, 0, 0, 0.6) 100%
+  );
+}
+.fp-screen-ui {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: var(--space-200);
+  color: #fff; text-shadow: 0 0.0625rem 0.25rem rgba(0, 0, 0, 0.6);
+}
+.fp-screen-top { display: flex; align-items: center; gap: var(--space-75); }
+.fp-screen-top .icon { width: 1rem; height: 1rem; color: #fff; }
+.fp-screen-name { font-size: 0.875rem; font-weight: 600; }
+.fp-screen-clock { font-size: 1.75rem; font-weight: 600; line-height: 1; }
+
+/* ---- dialog (modal) ------------------------------------------------------ */
+.ds-scrim {
+  position: absolute; inset: 0; z-index: 60;
+  background-color: rgba(0, 0, 0, 0.6);
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity var(--dur) var(--ease);
+}
+.ds-scrim.show { opacity: 1; }
+.ds-dialog {
+  width: 48rem; max-width: 80%;
+  background-color: var(--surface-1); border-radius: var(--radius-lg);
+  padding: var(--space-600);
+  display: flex; flex-direction: column; gap: var(--space-400);
+  transform: translateY(0.75rem); transition: transform var(--dur) var(--ease);
+}
+.ds-scrim.show .ds-dialog { transform: translateY(0); }
+.ds-dialog .actions {
+  display: flex; gap: var(--space-200); justify-content: flex-end;
+}
+
+/* ---- Wi-Fi signal meter (home status + network picker) ------------------- */
+/* Four bars of rising height; filled ones take the accent, the rest read dim so
+ * "how strong" is legible at 10 feet. `is-weak` (0 bars) tints every bar red. */
+.signal { display: inline-flex; align-items: flex-end; gap: 0.1875rem; height: 1.75rem; flex: none; }
+.signal .bar {
+  width: 0.375rem; border-radius: 0.125rem;
+  background-color: var(--surface-3);
+}
+.signal .bar:nth-child(1) { height: 35%; }
+.signal .bar:nth-child(2) { height: 55%; }
+.signal .bar:nth-child(3) { height: 78%; }
+.signal .bar:nth-child(4) { height: 100%; }
+.signal .bar.on { background-color: var(--accent); }
+.signal.is-weak .bar { background-color: #e5484d; opacity: 0.5; }
+
+/* ---- on-screen keyboard (ui/keyboard.js) --------------------------------- */
+.kb .kb-field {
+  min-height: 5rem;
+  display: flex; align-items: center; gap: 0.25rem;
+  padding: var(--space-200) var(--space-400);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  border: 0.125rem solid var(--line);
+  font-size: 2.25rem; font-weight: 500; color: var(--text);
+  overflow: hidden; white-space: nowrap;
+}
+.kb .kb-field.is-empty .kb-text { color: var(--text-dim); font-weight: 400; }
+.kb .kb-text { overflow: hidden; text-overflow: ellipsis; }
+.kb .kb-caret {
+  width: 0.1875rem; height: 2.5rem; flex: none;
+  background-color: var(--accent);
+  animation: kb-blink 1.1s steps(1) infinite;
+}
+@keyframes kb-blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+
+.kb .kb-planes { display: flex; flex-direction: column; gap: var(--space-200); }
+.kb .kb-plane { display: flex; flex-direction: column; gap: var(--space-200); }
+.kb .kb-row { display: flex; justify-content: center; gap: var(--space-200); }
+.kb .kb-actions {
+  display: flex; justify-content: center; gap: var(--space-200);
+  margin-top: var(--space-100);
+}
+
+.kb .kb-key {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 5rem; height: 5rem; padding: 0 var(--space-200);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2); color: var(--text);
+  font-size: 2.25rem; font-weight: 500; line-height: 1;
+  flex: 0 0 auto;
+}
+.kb .kb-key.is-focused { background-color: var(--surface-3); transform: scale(1.06); }
+.kb .kb-key .icon { width: 2.25rem; height: 2.25rem; color: var(--text-muted); }
+.kb .kb-key.is-focused .icon { color: var(--text); }
+.kb .kb-fn { background-color: var(--surface-3); color: var(--text-muted); font-size: 1.5rem; }
+.kb .kb-fn.is-active { background-color: var(--accent); color: #fff; }
+.kb .kb-fn.is-active .icon { color: #fff; }
+.kb .kb-cap { font-size: 1.5rem; font-weight: 600; }
+.kb .kb-space { flex: 1 1 auto; max-width: 26rem; font-size: 1.5rem; color: var(--text-muted); }
+.kb .kb-submit {
+  min-width: 11rem; padding: 0 var(--space-400);
+  background-color: var(--accent); color: #fff; font-size: 1.75rem; font-weight: 600;
+}
+.kb .kb-submit.is-focused { background-color: var(--accent-hi); transform: scale(1.04); }
+
+/* ---- Wi-Fi settings screen (ui/network.js) ------------------------------- */
+.net-current {
+  display: flex; align-items: center; gap: var(--space-300);
+  min-height: 5.5rem;
+  padding: var(--space-200) var(--space-400);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  box-shadow: inset 0 0 0 0.125rem color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.net-current.is-off { box-shadow: inset 0 0 0 0.125rem rgba(229, 72, 77, 0.45); }
+.net-current-ico { display: flex; color: var(--accent); }
+.net-current.is-off .net-current-ico { color: #e5484d; }
+.net-current-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+.net-current-label { color: var(--text-muted); }
+.net-current.is-off .net-current-label { color: #ff6b6e; }
+.net-current-ssid { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.net-banner {
+  display: flex; align-items: center; gap: var(--space-200);
+  padding: var(--space-200) var(--space-400);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2); color: var(--text);
+}
+.net-banner .icon { width: 1.75rem; height: 1.75rem; flex: none; }
+.net-banner.busy { color: var(--text-muted); }
+.net-banner.ok { color: #46c56a; }
+.net-banner.ok .icon { color: #46c56a; }
+.net-banner.err { color: #ff6b6e; }
+.net-banner.err .icon { color: #ff6b6e; }
+
+.net-hint {
+  color: var(--text-dim);
+  font-size: 1.25rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.net-section {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-200);
+  padding: var(--space-200) 0 0 var(--space-400);
+}
+
+/* The header, current card and Rescan stay put; only .net-scroll moves. */
+.net-panel { gap: var(--space-300); }
+.net-panel .phead { margin-bottom: var(--space-200); }
+.net-top { display: flex; flex-direction: column; gap: var(--space-200); flex: none; }
+.net-scroll {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; scrollbar-width: none;
+  /* Ring room on every side without shifting rows out of alignment with the fixed
+   * block above (horizontal: same width/margin trick as .plist). The vertical
+   * padding is generous AND mirrored by scroll-padding so scrollIntoView never
+   * parks a row flush against the scrollport edge — otherwise the focus ring on
+   * the first/last row clips once you scroll to an extreme. */
+  padding: 1rem 0.75rem; width: calc(100% + 1.5rem); margin-left: -0.75rem;
+  scroll-padding-block: 1rem;
+}
+.net-scroll::-webkit-scrollbar { display: none; }
+.net-list { display: flex; flex-direction: column; gap: var(--space-100); }
+.net-row .net-lock { width: 1.5rem; height: 1.5rem; color: var(--text-dim); }
+.net-row .net-tick { width: 1.75rem; height: 1.75rem; color: var(--accent); }
+.net-row.is-focused .net-lock { color: var(--text-muted); }
+
+/* Fixed footer with the destructive reset, held clear of the scrolling list. */
+.net-footer { flex: none; display: flex; justify-content: center; }
+.ds-button.net-danger { color: #ff6b6e; background-color: transparent; }
+.ds-button.net-danger .icon { color: #ff6b6e; }
+.ds-button.net-danger.is-focused { background-color: rgba(229, 72, 77, 0.22); color: #ff8a8c; }
+.ds-button.net-danger.is-focused .icon { color: #ff8a8c; }
+
+/* ---- reduced motion: collapse movement to plain opacity ------------------ */
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 1ms !important; }
+  .ds-button.is-focused, .swatch.is-focused, .kb .kb-key.is-focused { transform: none; }
+  .kb .kb-caret { animation: none; }
+}
+
+/* ---- About page: mini meter in front of a value (CPU / memory) ------------ */
+.meter {
+  position: relative; width: 8rem; height: 0.625rem; flex: none;
+  border-radius: var(--radius-pill); background-color: var(--surface-3); overflow: hidden;
+}
+.meter-fill {
+  position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0);
+  background-color: var(--accent); border-radius: inherit;
+  transition: transform var(--dur) var(--ease);
+}
+.meter.is-high .meter-fill { background-color: #e5484d; }
+.panel.about .ds-row .label { flex: 1 0 auto; }
+.panel.about .ds-row .trail { flex: 0 1 auto; }
+.panel.about .ds-row .trail .t-value { max-width: 34rem; }
+/* phones: the numbers matter more than the bar */
+@media (max-width: 700px) { .panel.about .meter { display: none; } }
+
+/* ---- live log view (Settings → About → Live logs) ------------------------- */
+.panel.logs { --panel-w: 120rem; }
+.logview {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  padding: var(--space-200) var(--space-300);
+  border-radius: var(--radius-md); background-color: #0b0b0b;
+  font: 1.25rem/1.45 ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  color: #c9c9c9;
+}
+.logview::-webkit-scrollbar { display: none; }
+.logview.is-focused { box-shadow: 0 0 0 0.1875rem var(--accent); }
+.logline { white-space: pre-wrap; word-break: break-word; }
+.logline.is-warn { color: #f5c26b; }
+.logline.is-error { color: #ff8f86; }
+.logline.is-tag {
+  color: var(--bg); background-color: var(--accent-hi); font-weight: 700;
+  border-radius: var(--radius-sm); padding: 0 var(--space-75); margin: var(--space-50) 0;
+}
+
+/* ---- log-tag overlay (🟡 yellow, ui/logtag.js) ---------------------------- */
+.logtag {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  background-color: rgba(0, 0, 0, 0.55);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease);
+  font-family: var(--font);
+}
+.logtag.show { opacity: 1; }
+.logtag[hidden] { display: none; }
+.logtag-card {
+  width: 46rem; max-width: calc(100% - 2rem);
+  padding: var(--space-600); border-radius: var(--radius-lg);
+  background-color: var(--surface-1); border: 1px solid var(--line); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-300); text-align: center;
+  transform: scale(0.97); transition: transform var(--dur-fast) var(--ease);
+}
+.logtag.show .logtag-card { transform: scale(1); }
+.logtag-kicker { color: var(--text-muted); letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; }
+.logtag-code {
+  font-size: 8rem; font-weight: 800; line-height: 1; color: var(--accent-hi);
+  font-variant-numeric: tabular-nums;
+}
+.logtag[data-mode="done"] .logtag-code { color: #3ecf8e; }
+.logtag[data-mode="error"] .logtag-code { color: #ff8f86; }
+.logtag-text { color: var(--text-muted); max-width: 36rem; }
+.logtag-actions { display: flex; gap: var(--space-200); flex-wrap: wrap; justify-content: center; }
+.logtag-actions[hidden] { display: none; }
+.logtag-actions .ds-button { cursor: inherit; }
+.logtag-actions .logtag-ok { background-color: var(--accent); color: #fff; }
+/* the TV has no pointer: the buttons are for the web page; keys drive the TV */
+html:not(.web) .logtag-actions { display: none; }
+
+/* ---- software update (ui/update.js) ----------------------------------------- */
+/* Progress screen: step + percentage, a full-width bar, then the live log. */
+.upd-status { flex: none; display: flex; flex-direction: column; gap: var(--space-200); }
+.upd-step { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-300); }
+.upd-bar {
+  position: relative; height: 1rem; border-radius: var(--radius-pill);
+  background-color: var(--surface-3); overflow: hidden;
+}
+.upd-bar-fill {
+  position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0);
+  background-color: var(--accent); border-radius: inherit;
+  transition: transform var(--dur) var(--ease);
+}
+.panel.update.is-failed .upd-bar-fill { background-color: #e5484d; }
+.panel.update.is-failed .upd-step .t-body { color: #ff8f86; }
+.upd-actions { display: flex; gap: var(--space-200); }
+.upd-actions:empty { display: none; }
+/* The boot prompt carries release notes: keep long ones readable. */
+.update-prompt .ds-dialog p { max-height: 40vh; overflow: hidden; }
+.logline.is-step { color: var(--accent-hi); font-weight: 700; margin-top: var(--space-50); }

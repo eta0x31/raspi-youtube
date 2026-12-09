@@ -1,0 +1,32 @@
+{
+  "name": "raspicast",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "YouTube cast receiver for the Raspberry Pi: DIAL/Lounge receiver + a Chromium kiosk with H.264 hardware decode.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/eta0x31/raspi-youtube.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "raspicast": "src/receiver.js"
+  },
+  "scripts": {
+    "start": "node src/receiver.js",
+    "dev": "dev/dev.sh",
+    "dev:install": "dev/install.sh",
+    "test": "node --test 'test/*.test.js'",
+    "postinstall": "node scripts/patch-ytcr.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "yt-cast-receiver": "^2.1.0"
+  },
+  "overrides": {
+    "youtubei.js": "^18.3.0"
+  }
+}

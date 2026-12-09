@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# raspicast-wifi — privileged Wi-Fi helper for the RaspiCast Settings UI.
+#
+# The headless service user (raspicast) may READ the Wi-Fi state via nmcli, but
+# polkit denies it a rescan or a (dis)connect. This tiny root helper performs
+# exactly those privileged actions and nothing else; the Node backend invokes it
+# through passwordless sudo (see /etc/sudoers.d/010-raspicast-wifi, installed by
+# deploy/setup.sh).
+#
+#   raspicast-wifi rescan                     refresh the AP list
+#   raspicast-wifi connect-async SSID [PSK]   associate in the background
+#   raspicast-wifi connect-worker SSID [PSK]  (internal) the detached worker
+#   raspicast-wifi forget SSID                delete a saved profile / disconnect
+#   raspicast-wifi forget-all                 delete every saved profile (reset)
+set -uo pipefail
+
+RUN=/run/raspicast
+STATUS="$RUN/wifi.json"
+SELF=/usr/local/sbin/raspicast-wifi
+mkdir -p "$RUN"
+
+# Minimal JSON string escaping for the status file.
+json_str() {
+  local s="$1"
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+  s="${s//$'\n'/ }"; s="${s//$'\r'/}"; s="${s//$'\t'/ }"
+  printf '"%s"' "$s"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  rescan)
+    nmcli -w 10 dev wifi rescan 2>/dev/null || true
+    echo ok
+    ;;
+
+  connect-async)
+    ssid="${1:-}"; psk="${2:-}"
+    [ -n "$ssid" ] || { echo "ssid required" >&2; exit 2; }
+    printf '{"state":"connecting","ssid":%s}\n' "$(json_str "$ssid")" > "$STATUS"
+    # Detach: associating can momentarily drop wlan0 and would otherwise kill the
+    # caller's socket. The worker records the final outcome in $STATUS.
+    setsid "$SELF" connect-worker "$ssid" "$psk" </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    echo started
+    ;;
+
+  connect-worker)
+    ssid="${1:-}"; psk="${2:-}"
+    [ -n "$ssid" ] || exit 2
+    # Always rebuild a FRESH profile from the password we were given, rather than
+    # letting `nmcli dev wifi connect` reuse a saved one. Reconnecting to a
+    # previously-used network through an existing (possibly hardened) profile is
+    # exactly what broke switching back: nmcli fails with
+    # "802-11-wireless-security.key-mgmt: property is missing" because it can't
+    # merge the new password into the stale profile. A clean delete + explicit
+    # add + up guarantees the entered password is the one that's actually used.
+    nmcli connection delete id "$ssid" >/dev/null 2>&1 || true
+    if [ -n "$psk" ]; then
+      nmcli connection add type wifi con-name "$ssid" ssid "$ssid" \
+        wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" >/dev/null 2>&1
+    else
+      nmcli connection add type wifi con-name "$ssid" ssid "$ssid" \
+        wifi-sec.key-mgmt none >/dev/null 2>&1
+    fi
+    out="$(nmcli -w 35 connection up id "$ssid" 2>&1)"; rc=$?
+    # The -w window can expire while a slow first association (brcmfmac) is still
+    # finishing. Before declaring failure, give it a few seconds and check whether
+    # wlan0 actually landed on the target network.
+    if [ "$rc" -ne 0 ]; then
+      for _ in $(seq 1 12); do
+        if nmcli -t -f DEVICE,STATE,CONNECTION device 2>/dev/null \
+          | awk -F: -v s="$ssid" '$1=="wlan0" && $2=="connected" && $3==s {ok=1} END{exit !ok}'; then
+          rc=0; out=""; break
+        fi
+        sleep 1
+      done
+    fi
+    if [ "$rc" -eq 0 ]; then
+      # Make THIS the only auto-connecting Wi-Fi so the Broadcom chip can't
+      # silently drift back to another saved network after a reboot/dropout
+      # (other profiles keep their password for a later manual switch).
+      target="$(nmcli -t -f NAME,UUID,TYPE connection show \
+        | awk -F: -v s="$ssid" '$3=="802-11-wireless" && $1==s {print $2; exit}')"
+      while IFS=: read -r _ uuid type; do
+        [ "$type" = "802-11-wireless" ] || continue
+        if [ "$uuid" = "$target" ]; then
+          nmcli connection modify uuid "$uuid" \
+            connection.autoconnect yes connection.autoconnect-priority 10 >/dev/null 2>&1 || true
+        else
+          nmcli connection modify uuid "$uuid" connection.autoconnect no >/dev/null 2>&1 || true
+        fi
+      done < <(nmcli -t -f NAME,UUID,TYPE connection show)
+      printf '{"state":"connected","ssid":%s}\n' "$(json_str "$ssid")" > "$STATUS"
+    else
+      # Don't leave a broken/wrong-password profile behind to autoconnect-loop.
+      nmcli connection delete id "$ssid" >/dev/null 2>&1 || true
+      printf '{"state":"failed","ssid":%s,"error":%s}\n' \
+        "$(json_str "$ssid")" "$(json_str "$out")" > "$STATUS"
+    fi
+    ;;
+
+  forget)
+    ssid="${1:-}"
+    [ -n "$ssid" ] || { echo "ssid required" >&2; exit 2; }
+    # Delete every saved profile matching this SSID (disconnects wlan0 if active).
+    nmcli -t -f NAME,TYPE connection show 2>/dev/null \
+      | awk -F: -v s="$ssid" '$2=="802-11-wireless" && $1==s {print $1}' \
+      | while IFS= read -r name; do
+          [ -n "$name" ] && nmcli connection delete id "$name" >/dev/null 2>&1 || true
+        done
+    rm -f "$STATUS"
+    echo forgotten
+    ;;
+
+  forget-all)
+    # Delete EVERY saved Wi-Fi profile — a clean reset. This disconnects wlan0 if
+    # one is active; the device then shows "Not connected" and the user re-adds a
+    # network from the same screen (scanning still works while disconnected).
+    nmcli -t -f UUID,TYPE connection show 2>/dev/null \
+      | awk -F: '$2=="802-11-wireless"{print $1}' \
+      | while IFS= read -r uuid; do
+          [ -n "$uuid" ] && nmcli connection delete uuid "$uuid" >/dev/null 2>&1 || true
+        done
+    rm -f "$STATUS"
+    echo forgotten-all
+    ;;
+
+  *)
+    echo "usage: raspicast-wifi {rescan|connect-async SSID [PSK]|forget SSID|forget-all}" >&2
+    exit 1
+    ;;
+esac

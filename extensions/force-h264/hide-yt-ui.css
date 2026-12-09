@@ -1,0 +1,56 @@
+/* Injected into the youtube.com/embed iframe (cross-origin — only an extension
+ * can reach inside it). Strips YouTube's native player chrome so nothing but the
+ * bare video pixels remain; RaspiCast draws its own controls in the parent page.
+ *
+ * ROBUST / VERSION-PROOF primary rule: different Chromium builds get different
+ * YouTube player variants (the Pi's Chromium 156 serves a newer player whose
+ * chrome uses classes like `ytp-player-content`/`ytPlayerControlsContainerHost`,
+ * NOT the old `.ytp-chrome-top` etc.). Rather than chase class names, hide every
+ * DIRECT CHILD of the player except the one holding the <video> and the caption
+ * window. This kills the title, pause "more videos", the big play overlay, the
+ * controls bar, the unmute popup and the ad module — in every player variant —
+ * while keeping the picture and subtitles. (:has() is supported on Chromium 156.)
+ */
+.html5-video-player > *:not(.html5-video-container):not(.ytp-caption-window-container):not(:has(video)) {
+  display: none !important;
+}
+
+/* Captions MUST stay visible (RaspiCast's subtitle toggle renders here). */
+.ytp-caption-window-container,
+.html5-video-player > .ytp-caption-window-container {
+  display: block !important;
+}
+
+/* Belt-and-suspenders for the OLD player variant (e.g. desktop Chrome on Mac):
+ * these classes simply don't exist on the newer player, so the rules are inert
+ * there but keep the Mac dev view bare too. */
+.ytp-chrome-top,
+.ytp-chrome-bottom,
+.ytp-gradient-top,
+.ytp-gradient-bottom,
+.ytp-large-play-button,
+.ytp-cued-thumbnail-overlay,
+.ytp-pause-overlay,
+.ytp-pause-overlay-container,
+.ytp-endscreen-content,
+.ytp-ce-element,
+.ytp-watermark,
+.ytp-player-content,
+.ytp-timely-actions-content,
+.player-controls-background-container,
+[class*="ytPlayerControlsContainer"],
+.iv-branding,
+.annotation,
+.ytp-contextmenu,
+.ytp-tooltip {
+  display: none !important;
+}
+
+/* Never show a cursor anywhere inside the embed. The parent page's `cursor:none`
+ * does NOT cross into this cross-origin iframe, so it must be set here too — and
+ * UNIVERSALLY (html/body + every element), not just on the player: the iframe's
+ * body and the video's letterbox margins are outside `.html5-video-player`, and
+ * a cursor over those areas was the one still showing in the kiosk. */
+html, body, *, *::before, *::after {
+  cursor: none !important;
+}

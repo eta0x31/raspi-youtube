@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" class="web">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#181818" />
+    <title>RaspiCast</title>
+    <link rel="stylesheet" href="/styles/tokens.css" />
+    <link rel="stylesheet" href="/styles/components.css" />
+    <link rel="stylesheet" href="/styles/web.css" />
+  </head>
+  <body>
+    <main class="web-page">
+      <div class="web-brand"><i data-icon="cast"></i><span id="title">RaspiCast</span></div>
+      <div class="web-title">
+        <h1 class="t-h1">What would you like to do?</h1>
+      </div>
+      <nav class="web-stack">
+        <a class="ds-row" id="t-remote" href="/remote">
+          <span class="lead"><i data-icon="remote"></i></span>
+          <span class="label-2"><span class="t-body">Remote</span><span class="t-caption">Control the TV from your phone</span></span>
+          <i data-icon="chevronRight" class="chevron"></i>
+        </a>
+        <a class="ds-row" id="t-share" href="/share">
+          <span class="lead"><i data-icon="monitor"></i></span>
+          <span class="label-2"><span class="t-body">Screen Cast</span><span class="t-caption">Show your computer on the TV</span></span>
+          <i data-icon="chevronRight" class="chevron"></i>
+        </a>
+        <a class="ds-row" id="t-settings" href="/config">
+          <span class="lead"><i data-icon="settings"></i></span>
+          <span class="label-2"><span class="t-body">Settings</span><span class="t-caption">Wi-Fi, colors, background, clock</span></span>
+          <i data-icon="chevronRight" class="chevron"></i>
+        </a>
+      </nav>
+    </main>
+    <script type="module">
+      import { icon } from '/ui/icons.js';
+      document.querySelectorAll('[data-icon]').forEach((e) => e.replaceWith(icon(e.dataset.icon, e.className)));
+      // Carry the code (if present in this URL) onto the links too, so they work even
+      // if the cookie is blocked. The gate already set a cookie on arrival here.
+      const code = new URLSearchParams(location.search).get('code');
+      if (code) {
+        document.getElementById('t-settings').href = '/config?code=' + code;
+        document.getElementById('t-share').href = '/share?code=' + code;
+        document.getElementById('t-remote').href = '/remote?code=' + code;
+      }
+      fetch('/device').then((r) => r.json()).then((d) => {
+        if (d && d.name) document.getElementById('title').textContent = d.name;
+      }).catch(() => {});
+      fetch('/settings').then((r) => r.json()).then((s) => {
+        if (s && s.accent) document.documentElement.setAttribute('data-accent', s.accent);
+      }).catch(() => {});
+    </script>
+  </body>
+</html>

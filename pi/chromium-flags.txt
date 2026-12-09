@@ -1,0 +1,15 @@
+# Extra Chromium flags for the Pi kiosk (one per line, # = comment).
+# rpi-chromium-mods enables the V4L2 decode path; force H.264 so it actually engages.
+--enable-features=AcceleratedVideoDecodeLinuxGL
+--ignore-gpu-blocklist
+# Force H.264 (VP9/AV1 would software-decode and peg the Pi 4 CPU at 1080p) and
+# strip YouTube's native UI: the force-h264 extension is loaded by pi-kiosk.sh
+# (from the active release). Newer Chromium ignores --load-extension unless the
+# opt-out feature below is disabled (harmless/ignored on versions without it).
+--disable-features=DisableLoadExtensionCommandLineSwitch
+# Isolate the YouTube IFrame in its own renderer process so a media decoder crash
+# (DRM, unusual codec profile) in the IFrame doesn't take down the whole kiosk page.
+# --site-per-process is already the Chromium default on desktop but is making it
+# explicit here because localhost origins sometimes share the renderer with their
+# cross-origin iframes, defeating the isolation.
+--site-per-process

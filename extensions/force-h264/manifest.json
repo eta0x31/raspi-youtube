@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "RaspiCast Tweaks (bare player + H.264 + ad-skip + TV browse)",
+  "version": "1.13",
+  "description": "Strip YouTube's native player UI (RaspiCast draws its own), force H.264 so the Pi 4 hardware-decodes (V4L2), skip in-player ads, and auto-accept GDPR cookie consent so the embed player initialises without a kiosk-blocking overlay. Also hosts the Browse app: youtube.com/tv embedded as a video picker that hands picks to the RaspiCast player.",
+  "permissions": [
+    "cookies",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://*.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.youtube.com/tv*"
+      ],
+      "js": [
+        "tv-browse.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://www.youtube-nocookie.com/*"
+      ],
+      "js": [
+        "force-h264.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://www.youtube-nocookie.com/*"
+      ],
+      "css": [
+        "hide-yt-ui.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://www.youtube-nocookie.com/*"
+      ],
+      "js": [
+        "skip-ads.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "tv_browse_ua",
+        "enabled": true,
+        "path": "tv-rules.json"
+      }
+    ]
+  }
+}

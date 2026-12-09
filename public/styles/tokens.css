@@ -1,0 +1,95 @@
+/* RaspiCast design tokens — the single source of truth for the 10-foot UI.
+ *
+ * Every screen references these variables; nothing hard-codes a colour, size, or
+ * spacing value.
+ *
+ * Sizing is resolution-independent: the root font-size tracks viewport HEIGHT
+ * (1080p -> 16px, 4K -> 32px, 720p -> ~10.7px) and every token is expressed in
+ * rem, so the whole UI scales in proportion on any HDMI panel.
+ */
+
+:root {
+  font-size: calc(100vh / 67.5); /* 16px at 1080p; scales with the panel */
+
+  /* self-hosted font, loaded in index.html; system-ui is the offline fallback */
+  --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* ---- surfaces (flat, dark-first) ---------------------------------------- */
+  --bg: #000000;
+  --surface-1: #181818;
+  --surface-2: #1f1f1f;
+  --surface-3: #272727;
+  --line: #313131;
+
+  /* ---- text --------------------------------------------------------------- */
+  --text: #ffffff;
+  --text-muted: #9b9b9b;
+  --text-dim: #6f6a64;
+
+  /* ---- accent (default; overridden per palette by [data-accent]) ---------- */
+  --accent: #fb5a3a;
+  --accent-hi: #ff7154;
+
+  /* ---- spacing scale ------------------------------------------------------ */
+  --space-0: 0;
+  --space-25: 0.125rem;  /*  2px */
+  --space-50: 0.25rem;   /*  4px */
+  --space-75: 0.5rem;    /*  8px */
+  --space-100: 0.75rem;  /* 12px */
+  --space-200: 1rem;     /* 16px */
+  --space-300: 1.5rem;   /* 24px */
+  --space-400: 2rem;     /* 32px */
+  --space-500: 2.5rem;   /* 40px */
+  --space-600: 3rem;     /* 48px */
+  --space-700: 4rem;     /* 64px */
+  --space-800: 5rem;     /* 80px */
+  --space-900: 6rem;     /* 96px */
+
+  /* ---- radius ------------------------------------------------------------- */
+  --radius-sm: 0.5rem;   /*  8px */
+  --radius-md: 1rem;     /* 16px */
+  --radius-lg: 1.5rem;   /* 24px */
+  --radius-pill: 999px;
+
+  /* ---- overscan safe area (~5%) ------------------------------------------- */
+  --safe: 6rem;          /* 96px at 1080p */
+
+  /* ---- motion ------------------------------------------------------------- */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 200ms;
+  --dur: 350ms;
+}
+
+/* ---- the 8 selectable accent palettes ------------------------------------ */
+:root[data-accent="coral"]   { --accent: #fb5a3a; --accent-hi: #ff7154; }
+:root[data-accent="ocean"]   { --accent: #3b82f6; --accent-hi: #60a5fa; }
+:root[data-accent="emerald"] { --accent: #10b981; --accent-hi: #34d399; }
+:root[data-accent="violet"]  { --accent: #8b5cf6; --accent-hi: #a78bfa; }
+:root[data-accent="amber"]   { --accent: #f59e0b; --accent-hi: #fbbf24; }
+:root[data-accent="rose"]    { --accent: #f43f6e; --accent-hi: #fb7199; }
+:root[data-accent="cyan"]    { --accent: #22b8cf; --accent-hi: #3dd6e8; }
+:root[data-accent="mono"]    { --accent: #e6e6e6; --accent-hi: #ffffff; }
+
+/* ---- Manrope (variable, self-hosted, offline) ---------------------------- */
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/manrope-latin-wght-normal.woff2") format("woff2");
+}
+
+/* ---- named text styles --------------------------------------------------- */
+/* Every text element uses one of these; never a loose size + weight pair. */
+.t-clock        { font-size: 8rem;    line-height: 1;      font-weight: 300; letter-spacing: -0.02em; }
+.t-display      { font-size: 4rem;    line-height: 1.06;   font-weight: 600; letter-spacing: -0.02em; }
+.t-h1           { font-size: 3rem;    line-height: 1.16;   font-weight: 600; letter-spacing: -0.01em; }
+.t-h2           { font-size: 2.25rem; line-height: 1.22;   font-weight: 600; }
+.t-title        { font-size: 2rem;    line-height: 1.25;   font-weight: 500; }
+.t-body         { font-size: 1.75rem; line-height: 1.29;   font-weight: 500; }
+.t-body-regular { font-size: 1.75rem; line-height: 1.29;   font-weight: 400; }
+.t-value        { font-size: 1.75rem; line-height: 1.29;   font-weight: 500; color: var(--text-muted); }
+.t-caption      { font-size: 1.5rem;  line-height: 1.33;   font-weight: 500; }
+
+/* headings never orphan their last word */
+.t-h1, .t-h2, .t-display { text-wrap: balance; }
