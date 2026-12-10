@@ -405,6 +405,16 @@ EOF
   systemctl enable --now raspicast-wifi-ensure.timer >/dev/null 2>&1 || true
 fi
 
+# Wi-Fi on: Raspberry Pi OS soft-blocks the radio when no Wi-Fi was set up in
+# the imager (Settings › Wi-Fi then finds no networks). Unblock it, switch the
+# NetworkManager radio on and set the regulatory country if none is set yet.
+progress 58 "Wi-Fi radio"
+/usr/sbin/rfkill unblock wifi 2>/dev/null || true
+nmcli radio wifi on 2>/dev/null || true
+if command -v raspi-config >/dev/null 2>&1 && [ -z "$(raspi-config nonint get_wifi_country 2>/dev/null || true)" ]; then
+  raspi-config nonint do_wifi_country "$WIFI_COUNTRY" 2>/dev/null || warn "could not set the Wi-Fi country"
+fi
+
 # Restart the receiver when a network link comes up, so DIAL/SSDP advertises on it.
 put /etc/NetworkManager/dispatcher.d/90-raspicast 755 <<'EOF'
 #!/bin/sh

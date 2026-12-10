@@ -30,6 +30,12 @@ json_str() {
 cmd="${1:-}"; shift || true
 case "$cmd" in
   rescan)
+    # The radio may be soft-blocked (no Wi-Fi set up when the SD card was made).
+    /usr/sbin/rfkill unblock wifi 2>/dev/null || true
+    if [ "$(nmcli radio wifi 2>/dev/null)" != enabled ]; then
+      nmcli radio wifi on 2>/dev/null || true
+      sleep 3
+    fi
     nmcli -w 10 dev wifi rescan 2>/dev/null || true
     echo ok
     ;;
