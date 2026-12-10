@@ -1,142 +1,147 @@
-// Ambient background controller.
+// Home-screen background controller.
 //
-// The UI talks only to this controller; it in turn talks only to the server's
-// background API (GET /api/backgrounds), which is backed by a swappable source
-// (local folder in v1 — see src/BackgroundSource.js). To add a new source later,
-// change the server; nothing here needs to know where the media came from.
+// Two modes, both fed one item at a time by the receiver (GET /api/background/next,
+// see src/Backgrounds.js), so nothing is stored on the device:
 //
-// Three home-screen modes:
-//   images      random crossfading photo slideshow; one new photo every `duration`
-//   animation   random video clips; each clip LOOPS (so a short clip fills the
-//               time) and is swapped for a new random one every `duration`
-//   fireplaces  one picked clip, looped forever (no switching) — the user chose it
-//               from a live preview in Settings
+//   photos  a crossfading slideshow; a new photo every `photoDuration`
+//   videos  a muted YouTube video without controls, full screen behind the home
+//           UI, started at a random point; a new one every `videoDuration` (or
+//           when one ends)
 //
-// Memory stays low: at most the current + next photo (two DOM layers) and a single
-// <video> element with one source — only one hardware decoder is ever active.
+// The Pi has one hardware video decoder. The video player is therefore DESTROYED
+// (not paused) whenever the home screen is not active — a cast, Browse, screen
+// share, or a cast being prepared behind the home screen (see app.js).
+//
+// When there is nothing to show (no Pexels key, offline, nothing found) the home
+// screen keeps its plain colour and tries again a little later.
+
+const FADE_MS = 800; // matches the opacity transitions in home.css
+const RETRY_MS = 30000;
+const VIDEO_START_TIMEOUT_MS = 25000;
+const YT_PLAYING = 1;
+const YT_ENDED = 0;
 
 export class BackgroundController {
   constructor(bgEl, homeEl) {
+    this.bgEl = bgEl;
     this.homeEl = homeEl;
-    this.mode = 'images';
-    this.durationMs = 60000;
-    this.images = [];
-    this.videos = []; // animation clips
-    this.fireplaces = [];
-    this.fireplaceUrl = ''; // the picked fireplace (fireplaces mode)
-    this.curImage = null;
-    this.curVideo = null;
+    this.bg = null;
     this.active = false;
     this.timer = null;
+    this.gen = 0; // bumped on every apply/stop: drops answers that arrive too late
 
-    // two stacked layers for crossfading photos, plus one looping video element
+    // two stacked layers for crossfading photos
     this.a = document.createElement('div');
     this.b = document.createElement('div');
     this.a.className = this.b.className = 'bg-layer';
-    this.vid = document.createElement('video');
-    this.vid.muted = true;
-    this.vid.loop = true;
-    this.vid.playsInline = true;
-    this.vid.preload = 'auto';
-    bgEl.append(this.a, this.b, this.vid);
-    this.front = this.a; // the currently shown photo layer
+    this.front = this.a;
+    this.hasPhoto = false;
+
+    // the video player lives in this box (created on demand, see _ensurePlayer)
+    this.videoBox = document.createElement('div');
+    this.videoBox.className = 'bg-video';
+    this.player = null;
+    this.playerReady = null;
+    this.videoItem = null;
+    this.videoStart = 0;
+    this.seekWorks = true; // until a mid-video start fails once
+    this.startTimer = null;
+
+    bgEl.append(this.a, this.b, this.videoBox);
   }
 
   /**
-   * Apply settings and (re)load the source lists.
-   * @param {{mode?: string, duration?: number, fireplace?: string}} s
+   * Apply the background settings ({ mode, photoCategory, videoCategory,
+   * photoDuration, videoDuration }) and start over with a fresh item. Unchanged
+   * settings keep what is on screen; with nothing on screen (e.g. a Pexels key
+   * was just entered) it tries again right away.
    */
-  async apply({ mode = 'images', duration = 60, fireplace = '' } = {}) {
-    this.mode = mode;
-    this.durationMs = Math.max(5, duration) * 1000;
-    this.fireplaceUrl = fireplace || '';
-    this._stopTimer();
-    try {
-      const res = await fetch('/api/backgrounds');
-      const data = res.ok ? await res.json() : {};
-      this.images = Array.isArray(data.images) ? data.images : [];
-      this.videos = Array.isArray(data.videos) ? data.videos : [];
-      this.fireplaces = Array.isArray(data.fireplaces) ? data.fireplaces : [];
-    } catch {
-      this.images = this.videos = this.fireplaces = [];
-    }
-    this._render();
+  apply(bg) {
+    const showing = this.hasPhoto || !!this.videoItem;
+    if (showing && JSON.stringify(bg) === JSON.stringify(this.bg)) return;
+    this.bg = { ...bg };
+    this._stop();
+    this._clearPhotos();
+    this._destroyPlayer();
+    if (this.active) this._start();
   }
 
   setActive(active) {
+    if (active === this.active) return;
     this.active = active;
-    if (active) this._resume();
-    else this._pause();
-  }
-
-  // ---- internals ----------------------------------------------------------
-  // pick a random item from `list`, avoiding `exclude` when there's a choice
-  _pickRandom(list, exclude) {
-    if (!list.length) return null;
-    if (list.length === 1) return list[0];
-    let url;
-    do {
-      url = list[Math.floor(Math.random() * list.length)];
-    } while (url === exclude);
-    return url;
-  }
-
-  _render() {
-    // every mode falls back to the neutral colour when its source is unusable
-    if (this.mode === 'animation' && this.videos.length) {
-      this._showAnimation();
-    } else if (this.mode === 'fireplaces' && this.fireplaces.length) {
-      this._showFireplace();
-    } else if (this.mode === 'images' && this.images.length) {
-      this._showImages();
+    if (!this.bg) return;
+    if (active) {
+      this._start();
     } else {
-      this._showColor();
+      this._stop();
+      this._destroyPlayer(); // free the decoder; the last photo may stay up
     }
   }
 
-  _clearPhotos() {
-    this.a.classList.remove('show');
-    this.b.classList.remove('show');
-    this.a.style.backgroundImage = this.b.style.backgroundImage = '';
+  // ---- loop --------------------------------------------------------------
+  get _photos() {
+    return this.bg.mode === 'photos';
   }
 
-  _clearVideo() {
-    this.vid.classList.remove('show');
-    this.vid.pause();
-    this.vid.removeAttribute('src');
-    this.vid.load();
-    this.curVideo = null;
+  _start() {
+    this._stop();
+    if (!this._photos) this._clearPhotos();
+    this._advance();
   }
 
-  _showColor() {
-    this._stopTimer();
-    this._clearPhotos();
-    this._clearVideo();
-    this.homeEl.classList.remove('over-media');
+  _stop() {
+    this.gen += 1;
+    clearTimeout(this.timer);
+    clearTimeout(this.startTimer);
+    this.timer = this.startTimer = null;
   }
 
-  // ---- images: random crossfading slideshow --------------------------------
-  _showImages() {
-    this._clearVideo();
-    const first = this._pickRandom(this.images, null);
-    this.curImage = first;
-    this.front = this.a;
-    this.a.style.backgroundImage = `url("${first}")`;
-    this.a.classList.add('show');
-    this.b.classList.remove('show');
-    this.homeEl.classList.add('over-media');
-    if (this.active && this.images.length > 1) this._startTimer(() => this._advanceImage());
+  _schedule(ms) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this._advance(), ms);
   }
 
-  _advanceImage() {
-    if (this.images.length < 2) return;
-    const url = this._pickRandom(this.images, this.curImage);
+  async _advance() {
+    const gen = this.gen;
+    const { mode } = this.bg;
+    const category = this._photos ? this.bg.photoCategory : this.bg.videoCategory;
+    let item = null;
+    try {
+      const params = new URLSearchParams({ mode, category });
+      const res = await fetch(`/api/background/next?${params}`);
+      item = res.ok ? await res.json() : null;
+    } catch {
+      /* offline */
+    }
+    if (gen !== this.gen || !this.active) return;
+    if (!item) {
+      if (!this.hasPhoto && !this.videoItem) this._setOverMedia(false);
+      this._schedule(RETRY_MS);
+      return;
+    }
+    if (item.kind === 'photo') this._showPhoto(item, gen);
+    else this._showVideo(item, gen);
+  }
+
+  _setOverMedia(on) {
+    this.homeEl?.classList.toggle('over-media', on);
+  }
+
+  // ---- photos --------------------------------------------------------------
+  _showPhoto(item, gen) {
     // preload before swapping so the change is seamless (no flash)
     const pre = new Image();
-    pre.onload = () => this._swapPhoto(url);
-    pre.onerror = () => {}; // leave the current frame up on a bad file
-    pre.src = url;
-    this.curImage = url;
+    pre.onload = () => {
+      if (gen !== this.gen) return;
+      this._swapPhoto(item.url);
+      this._schedule(this.bg.photoDuration * 1000);
+    };
+    pre.onerror = () => {
+      if (gen !== this.gen) return;
+      this._reject(item);
+      this._schedule(1000);
+    };
+    pre.src = item.url;
   }
 
   _swapPhoto(url) {
@@ -146,91 +151,131 @@ export class BackgroundController {
     this.front.classList.remove('show');
     const old = this.front;
     this.front = back;
-    // free the outgoing image after the crossfade completes
+    this.hasPhoto = true;
+    this._setOverMedia(true);
+    // free the outgoing image after the crossfade
     setTimeout(() => {
-      old.style.backgroundImage = '';
-    }, 900);
+      if (old !== this.front) old.style.backgroundImage = '';
+    }, FADE_MS + 100);
   }
 
-  // ---- animation: random looping clips, swapped every `duration` -----------
-  _showAnimation() {
-    this._clearPhotos();
-    this.vid.loop = true;
-    this.homeEl.classList.add('over-media');
-    this._playVideo(this._pickRandom(this.videos, null), true);
-    if (this.active && this.videos.length > 1) this._startTimer(() => this._switchAnimation());
+  _clearPhotos() {
+    for (const layer of [this.a, this.b]) {
+      layer.classList.remove('show');
+      layer.style.backgroundImage = '';
+    }
+    this.hasPhoto = false;
+    if (!this.videoItem) this._setOverMedia(false);
   }
 
-  _switchAnimation() {
-    const url = this._pickRandom(this.videos, this.curVideo);
-    this._playVideo(url, false);
+  // ---- videos --------------------------------------------------------------
+  async _showVideo(item, gen) {
+    const wasShowing = this.videoBox.classList.contains('show');
+    this.videoBox.classList.remove('show');
+    if (wasShowing) await new Promise((r) => setTimeout(r, FADE_MS)); // fade the old one out
+    const player = await this._ensurePlayer();
+    if (gen !== this.gen || !player) return;
+    this._loadVideo(player, item, this.seekWorks ? item.start || 0 : 0);
   }
 
-  // ---- fireplaces: one picked clip, looped forever -------------------------
-  _showFireplace() {
-    this._stopTimer();
-    this._clearPhotos();
-    this.vid.loop = true;
-    this.homeEl.classList.add('over-media');
-    // fall back to the first fireplace if the picked one is gone / unset
-    const url = this.fireplaces.includes(this.fireplaceUrl) ? this.fireplaceUrl : this.fireplaces[0];
-    this._playVideo(url, true);
+  // A video that never starts (blocked, region, network) is skipped.
+  _loadVideo(player, item, start) {
+    this.videoItem = item;
+    this.videoStart = start;
+    player.mute();
+    player.loadVideoById({ videoId: item.videoId, startSeconds: start });
+    clearTimeout(this.startTimer);
+    this.startTimer = setTimeout(() => this._videoFailed(item), VIDEO_START_TIMEOUT_MS);
   }
 
-  // Play `url` in the single <video>. `immediate` shows it at once (initial clip);
-  // otherwise it crossfades: fade the old frame out, swap, fade the new one in once
-  // it has data — so a clip switch never flashes the bare background colour.
-  _playVideo(url, immediate) {
-    if (!url) return this._showColor();
-    const start = () => {
-      this.vid.src = url;
-      this.curVideo = url;
-      this.vid.load();
-      this.vid.classList.add('show');
-      if (this.active) this.vid.play().catch(() => {});
-    };
-    if (immediate || !this.vid.classList.contains('show')) {
-      start();
+  _ensurePlayer() {
+    if (!this.playerReady) {
+      this.playerReady = waitForYouTubeApi().then(
+        () =>
+          new Promise((resolve) => {
+            const mount = document.createElement('div');
+            this.videoBox.replaceChildren(mount);
+            const player = new window.YT.Player(mount, {
+              host: 'https://www.youtube-nocookie.com',
+              width: '100%',
+              height: '100%',
+              playerVars: {
+                autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, rel: 0,
+                playsinline: 1, iv_load_policy: 3, cc_load_policy: 0,
+              },
+              events: {
+                onReady: () => resolve(player),
+                onStateChange: (e) => this._onVideoState(player, e.data),
+                onError: () => this.videoItem && this._videoFailed(this.videoItem),
+              },
+            });
+            this.player = player;
+          })
+      );
+    }
+    return this.playerReady;
+  }
+
+  _onVideoState(player, state) {
+    if (player !== this.player || !this.videoItem) return;
+    if (state === YT_PLAYING) {
+      player.mute(); // never let anything (e.g. the ad skipper) bring the sound back
+      if (this.startTimer) {
+        clearTimeout(this.startTimer);
+        this.startTimer = null;
+        this.videoBox.classList.add('show');
+        this._clearPhotos();
+        this._setOverMedia(true);
+        this._schedule(this.bg.videoDuration * 1000);
+      }
+    } else if (state === YT_ENDED) {
+      this._schedule(0);
+    }
+  }
+
+  _videoFailed(item) {
+    if (item !== this.videoItem) return;
+    clearTimeout(this.startTimer);
+    this.startTimer = null;
+    // Starting mid-video fails in some embeds (player error 5): play this one from
+    // the beginning, and start every further video there too.
+    if (this.videoStart > 0 && this.player) {
+      this.seekWorks = false;
+      this._loadVideo(this.player, item, 0);
       return;
     }
-    // crossfade: let the current frame fade out (800ms, matches home.css), then
-    // swap the source and reveal it only once the first frame is decoded
-    this.vid.classList.remove('show');
-    setTimeout(() => {
-      this.vid.src = url;
-      this.curVideo = url;
-      this.vid.load();
-      const reveal = () => {
-        this.vid.classList.add('show');
-        if (this.active) this.vid.play().catch(() => {});
-      };
-      this.vid.addEventListener('loadeddata', reveal, { once: true });
-    }, 800);
+    this.videoItem = null;
+    this._reject(item);
+    this._schedule(1000);
   }
 
-  // ---- timer shared by images (advance) and animation (switch) ------------
-  _startTimer(tick) {
-    this._stopTimer();
-    this._tick = tick;
-    this.timer = setInterval(tick, this.durationMs);
-  }
-  _stopTimer() {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-  }
-
-  _resume() {
-    if (this.mode === 'images' && this.images.length > 1) {
-      this._startTimer(() => this._advanceImage());
-    } else if (this.mode === 'animation') {
-      if (this.curVideo) this.vid.play().catch(() => {});
-      if (this.videos.length > 1) this._startTimer(() => this._switchAnimation());
-    } else if (this.mode === 'fireplaces') {
-      if (this.curVideo) this.vid.play().catch(() => {});
+  _destroyPlayer() {
+    clearTimeout(this.startTimer);
+    this.startTimer = null;
+    try {
+      this.player?.destroy();
+    } catch {
+      /* already gone */
     }
+    this.player = this.playerReady = this.videoItem = null;
+    this.videoBox.classList.remove('show');
+    this.videoBox.replaceChildren();
+    if (!this.hasPhoto) this._setOverMedia(false);
   }
-  _pause() {
-    this._stopTimer();
-    this.vid.pause();
+
+  _reject(item) {
+    fetch('/api/background/reject', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: item.id }),
+    }).catch(() => {});
   }
+}
+
+// The YouTube IFrame API is loaded once for the whole page by apps/youtube.js.
+function waitForYouTubeApi() {
+  return new Promise((resolve) => {
+    const check = () => (window.YT?.Player ? resolve() : setTimeout(check, 250));
+    check();
+  });
 }

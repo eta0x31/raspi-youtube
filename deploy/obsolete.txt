@@ -1,0 +1,8 @@
+# Paths that earlier releases created on the Pi and the current release no
+# longer uses. Every install and update deletes them (install.sh,
+# remove_obsolete). Only paths under /opt/raspicast, /etc/raspicast and
+# /etc/systemd/system/raspicast* are accepted. Keep an entry as long as a device
+# could still be on a release that created it.
+
+# Background media of the local Image/Animation/Fireplaces modes (until v1.0.1)
+/opt/raspicast/data/backgrounds

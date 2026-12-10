@@ -1,11 +1,11 @@
 // Web host for the settings UI — runs the EXACT SAME settings screens as the TV
-// (buildSettingsRoot → Appearance / Background / Fireplace preview / General /
+// (buildSettingsRoot → Appearance / Background / General /
 // About / Wi-Fi with the on-screen keyboard), just on a responsive web page
 // instead of inside the kiosk. No settings code is duplicated: this only provides
 // the router + a ctx + input handling, like ui/app.js does for the TV.
 //
 // Input: works with touch (a click maps onto the component contract — _activate /
-// _step / _page) AND with a keyboard (same D-pad pipeline as the TV), so the page
+// _step) AND with a keyboard (same D-pad pipeline as the TV), so the page
 // is usable on a phone and testable headlessly.
 
 import { buildSettingsRoot } from './settings.js';
@@ -131,7 +131,6 @@ window.addEventListener('keydown', (e) => {
     const horizontal = dir === 'left' || dir === 'right';
     if (adjustEl && cur === adjustEl && horizontal) adjustEl._step(dir === 'right' ? 1 : -1);
     else if (cur && cur._scroll && !horizontal && cur._scroll(dir === 'down' ? 1 : -1)) { /* scrolled */ }
-    else if (cur && cur._page && horizontal) cur._page(dir === 'right' ? 1 : -1);
     else { clearAdjust(); if (!fm.current) fm.focusFirst(); else fm.move(dir); }
     e.preventDefault();
   } else if (OK_KEYS.has(k)) {
@@ -149,6 +148,14 @@ window.addEventListener('keydown', (e) => {
 
 // ---- touch / click (maps onto the component contract) -----------------------
 stack.addEventListener('click', (e) => {
+  // The text field of an on-screen keyboard: type or paste with the phone's own
+  // keyboard (a long Wi-Fi password or API key is no fun key by key).
+  const screen = activeScreen()?.el;
+  if (screen?._typeChar && e.target.closest('.kb-field')) {
+    const text = window.prompt(screen.querySelector('.phead h1')?.textContent || 'Text');
+    if (text) for (const ch of text) screen._typeChar(ch);
+    return;
+  }
   const el = e.target.closest('[data-focusable]');
   if (!el || !stack.contains(el)) return;
   if (el.getAttribute('aria-disabled') === 'true') return;
@@ -157,11 +164,6 @@ stack.addEventListener('click', (e) => {
     const arrows = [...el.querySelectorAll('.arrow')];
     const a = e.target.closest('.arrow');
     el._step(a ? (arrows.indexOf(a) === 0 ? -1 : 1) : 1);
-  } else if (el._page) {
-    const arrows = [...el.querySelectorAll('.fp-arrow')];
-    const a = e.target.closest('.fp-arrow');
-    if (a) el._page(arrows.indexOf(a) === 0 ? -1 : 1);
-    else el._activate?.();
   } else {
     el._activate?.();
   }

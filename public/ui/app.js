@@ -119,10 +119,6 @@ function handleKey(e) {
       adjustEl._step(dir === 'right' ? 1 : -1);
     } else if (cur && cur._scroll && !horizontal && cur._scroll(dir === 'down' ? 1 : -1)) {
       // a scrollable area (the live log view) consumes Up/Down until its top edge
-    } else if (cur && cur._page && horizontal) {
-      // a "pageable" element (e.g. the fireplace carousel) consumes Left/Right to
-      // flip through its items in place, instead of moving the focus ring away
-      cur._page(dir === 'right' ? 1 : -1);
     } else {
       clearAdjust();
       const before = activeFm().current;
@@ -282,13 +278,19 @@ function setSenders(list) {
   state.senders = Array.isArray(list) ? list : [];
   home.renderConnections();
 }
+// While a cast is prepared behind the home screen, the YouTube app already decodes
+// the video: stop the background video so the Pi's single decoder is free.
 function showPreparing(label) {
   state.preparingLabel = label || 'A device';
   home.renderConnections();
+  background.setActive(false);
 }
 function hidePreparing() {
   state.preparingLabel = null;
   home.renderConnections();
+  // The cast is either revealed (the home screen hides in the same task) or it
+  // failed: resume the background only if the home screen is still on top.
+  setTimeout(() => background.setActive(!idleEl.classList.contains('hidden')), 0);
 }
 
 window.RaspiHome = {

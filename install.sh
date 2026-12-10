@@ -19,15 +19,16 @@
 #   WIFI_SSID            harden this NetworkManager Wi-Fi profile (Pi 4
 #                        brcmfmac workaround; default: off)
 #   WIFI_COUNTRY         regulatory country for that workaround (default CH)
-#   RASPICAST_MEDIA_URL  background media archive (.tar.gz) to fetch once when
-#                        the device has none ("none" disables it)
 #   RASPICAST_NO_REBOOT=1  do not reboot automatically after the first install
 #
 # Layout on the Pi:
 #   /opt/raspicast/releases/<version>   one directory per installed release
 #   /opt/raspicast/current              symlink to the active release
-#   /opt/raspicast/data                 settings, logs, certificate, backgrounds,
-#                                       update.log
+#   /opt/raspicast/data                 settings, logs, certificate, update.log
+#
+# Every install and update deletes what earlier releases left behind and this
+# one no longer uses: the releases except the active and the previous one, and
+# the paths listed in deploy/obsolete.txt.
 #
 # Internal entry point (used by stage 1 and deploy/dev-deploy.sh):
 #   install.sh --local <source dir> <version>
@@ -77,7 +78,6 @@ load_settings() {
   DEVICE_NAME="${DEVICE_NAME:-RaspiCast}"
   WIFI_SSID="${WIFI_SSID:-}"
   WIFI_COUNTRY="${WIFI_COUNTRY:-CH}"
-  RASPICAST_MEDIA_URL="${RASPICAST_MEDIA_URL:-https://github.com/${RASPICAST_REPO}/releases/download/media/backgrounds.tar.gz}"
   if [ -z "${RASPICAST_USER:-}" ]; then
     if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
       RASPICAST_USER="$SUDO_USER"
@@ -98,7 +98,6 @@ RASPICAST_USER="\${RASPICAST_USER:-${RASPICAST_USER}}"
 DEVICE_NAME="\${DEVICE_NAME:-${DEVICE_NAME}}"
 WIFI_SSID="\${WIFI_SSID:-${WIFI_SSID}}"
 WIFI_COUNTRY="\${WIFI_COUNTRY:-${WIFI_COUNTRY}}"
-RASPICAST_MEDIA_URL="\${RASPICAST_MEDIA_URL:-${RASPICAST_MEDIA_URL}}"
 EOF
 }
 
@@ -189,13 +188,6 @@ migrate_legacy_layout() {
   for d in logs .certs; do
     [ -d "$ROOT/$d" ] && [ ! -e "$DATA/$d" ] && mv "$ROOT/$d" "$DATA/$d"
   done
-  for d in default-images default-videos default-fireplaces; do
-    if [ -d "$ROOT/public/backgrounds/$d" ]; then
-      install -d "$DATA/backgrounds/$d"
-      find "$ROOT/public/backgrounds/$d" -maxdepth 1 -type f ! -name '.*' \
-        -exec mv -n {} "$DATA/backgrounds/$d/" \;
-    fi
-  done
   legacy="$ROOT/legacy-$(date +%Y%m%d%H%M%S)"
   install -d "$legacy"
   for f in "$ROOT"/* "$ROOT"/.[!.]*; do
@@ -206,21 +198,23 @@ migrate_legacy_layout() {
   echo "Old program files moved to ${legacy} (can be deleted)."
 }
 
-# Fetch the background media once, if the device has none yet. Optional: the
-# home screen falls back to a plain background without it.
-fetch_media() {
-  local bg="$DATA/backgrounds" d
-  for d in default-images default-videos default-fireplaces; do install -d "$bg/$d"; done
-  if find "$bg" -type f ! -name '.*' -print -quit | grep -q .; then return 0; fi
-  [ "$RASPICAST_MEDIA_URL" = none ] && return 0
-  echo "Downloading background media from ${RASPICAST_MEDIA_URL}"
-  local tmp; tmp="$(mktemp -d)"
-  if curl -fsSL --retry 2 "$RASPICAST_MEDIA_URL" -o "$tmp/media.tar.gz"; then
-    tar -xzf "$tmp/media.tar.gz" -C "$bg" --no-same-owner || warn "background media archive is damaged"
-  else
-    warn "no background media found at ${RASPICAST_MEDIA_URL} — the home screen uses a plain background"
-  fi
-  rm -rf "$tmp"
+# Delete what earlier releases created and this one no longer uses (listed in
+# deploy/obsolete.txt). Only paths inside RaspiCast's own directories qualify.
+remove_obsolete() {
+  local list="$1/deploy/obsolete.txt" p
+  [ -f "$list" ] || return 0
+  while IFS= read -r p; do
+    case "$p" in ''|'#'*) continue ;; esac
+    case "$p" in
+      *..*) warn "skipping obsolete path ${p}" ;;
+      "$ROOT"/*|"$ETC_DIR"/*|/etc/systemd/system/raspicast*)
+        if [ -e "$p" ] || [ -L "$p" ]; then
+          echo "Removing ${p} (no longer used)"
+          rm -rf -- "$p"
+        fi ;;
+      *) warn "skipping obsolete path outside RaspiCast: ${p}" ;;
+    esac
+  done < "$list"
 }
 
 http_version() {
@@ -285,15 +279,13 @@ stage2() {
     as_user bash -c "cd '$dir' && npm ci --omit=dev --no-progress"
   fi
 
-  STEP="Certificate and background media"
+  STEP="Certificate"
   progress 80 "$STEP"
   # Self-signed TLS cert for the screen-share sender page (made on the Pi so its
   # names carry the Pi's own address). Re-run deploy/make-cert.sh after an IP change.
   if [ ! -f "$DATA/.certs/cert.pem" ]; then
     as_user env RASPICAST_DATA_DIR="$DATA" bash "$dir/deploy/make-cert.sh" || warn "could not create the TLS certificate"
   fi
-  fetch_media
-  chown -R "$RASPICAST_USER:$RASPICAST_USER" "$DATA/backgrounds"
 
   STEP="Starting the new version"
   progress 90 "$STEP"
@@ -321,6 +313,7 @@ stage2() {
     [ -d "$d" ] || continue
     [ "$d" = "$dir" ] || [ "$d" = "$keep_prev" ] || rm -rf "$d"
   done
+  remove_obsolete "$dir"
 
   progress 100 "RaspiCast ${version} is installed"
   if [ -f "$RUN_DIR/setup-reboot" ]; then
@@ -357,6 +350,6 @@ case "${1:-}" in
   --local)
     [ $# -ge 3 ] || { echo "usage: install.sh --local <source dir> <version>" >&2; exit 1; }
     stage2 "$2" "$3" "${4:-}" ;;
-  -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
   *) stage1 "${1:-}" ;;
 esac

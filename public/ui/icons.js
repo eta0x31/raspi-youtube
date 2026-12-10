@@ -40,8 +40,7 @@ const PATHS = {
   image:
     '<path d="M3 5h18v14H3z"/><circle cx="8.5" cy="10" r="1.5"/>' +
     '<path d="M3 17l5-5 4 4 3-3 6 6"/>',
-  video: '<path d="M3 5h18v14H3z"/><path d="M10 9l5 3-5 3z"/>',
-  sliders: '<path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/><circle cx="18" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>',
+    sliders: '<path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h7"/><circle cx="18" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
   // Wi-Fi tower (used for the Settings → Wi-Fi row and the network screen header).
   wifiRow:

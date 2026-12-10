@@ -1,7 +1,10 @@
 // Shared settings definitions — imported by the settings UI (ui/settings.js) and
 // the two hosts that run it: the TV (ui/app.js) and the responsive web page
-// (ui/settings-web.js). ONE source of truth for the palettes, background modes,
-// durations and defaults; both hosts edit the same settings via the same API.
+// (ui/settings-web.js). ONE source of truth for the palettes and defaults; both
+// hosts edit the same settings via the same API. The background modes, categories
+// and durations live in background-catalog.js (shared with the receiver).
+
+import { BG_DEFAULTS } from './background-catalog.js';
 
 export const PALETTES = [
   { key: 'coral', name: 'Coral', color: '#fb5a3a' },
@@ -14,26 +17,10 @@ export const PALETTES = [
   { key: 'mono', name: 'Mono', color: '#e6e6e6' },
 ];
 
-export const BG_MODE_OPTIONS = [
-  { label: 'Image', value: 'images' },
-  { label: 'Animation', value: 'animation' },
-  { label: 'Fireplaces', value: 'fireplaces' },
-];
-
-// Shared by Image mode (time per still) and Animation mode (time per clip).
-export const DURATION_OPTIONS = [
-  { label: '15 sec', value: 15 },
-  { label: '30 sec', value: 30 },
-  { label: '1 min', value: 60 },
-  { label: '5 min', value: 300 },
-  { label: '10 min', value: 600 },
-];
-
 export const DEFAULTS = {
   accent: 'coral',
   clock24: true,
-  // mode: 'images' | 'animation' | 'fireplaces'
-  bg: { mode: 'images', duration: 60, fireplace: '' },
+  bg: { ...BG_DEFAULTS },
 };
 
 export function indexOfValue(options, value, fallback = 0) {

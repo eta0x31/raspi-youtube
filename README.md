@@ -8,7 +8,7 @@ with hardware H.264 decoding**.
   seeking and volume come from
   [`yt-cast-receiver`](https://www.npmjs.com/package/yt-cast-receiver).
 - **10-foot TV interface.** Home screen, player overlay, queue, settings and
-  ambient backgrounds, all driven by the TV remote over HDMI-CEC.
+  backgrounds (photos or videos), all driven by the TV remote over HDMI-CEC.
 - **Browse YouTube on the TV.** youtube.com/tv runs in the kiosk as a video
   picker.
 - **Screen share.** Show a computer's screen on the TV over WebRTC
@@ -49,7 +49,6 @@ later updates:
 | `RASPICAST_VERSION` | latest release | a release tag, or `main` |
 | `WIFI_SSID` | — | Pi 4 only: harden this Wi-Fi profile against brcmfmac firmware crashes |
 | `WIFI_COUNTRY` | `CH` | regulatory country used for that workaround |
-| `RASPICAST_MEDIA_URL` | the `media` release asset | background media to download, or `none` |
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/eta0x31/raspi-youtube/main/install.sh | sudo DEVICE_NAME="Living Room" bash
@@ -81,8 +80,11 @@ Updates are safe:
   only switches to it after it has been installed.
 - If the new version does not start, the previous version is restored
   automatically.
-- Settings, the access code, logs and background media live in
-  `/opt/raspicast/data` and are kept across updates and downgrades.
+- Settings, the access code and logs live in `/opt/raspicast/data` and are
+  kept across updates and downgrades.
+- An update deletes what is no longer used: releases older than the previous
+  one, and the files that earlier releases created and the new one does not
+  need any more (listed in `deploy/obsolete.txt`).
 
 To update from a shell, run the install command again, or install a specific
 version:
@@ -98,24 +100,25 @@ Tag the commit and create a GitHub release, for example `v1.1.0`. Write the
 release notes in the release body: the TV shows them in the update dialog.
 Release tags must look like `vMAJOR.MINOR.PATCH`.
 
-## Background media
+## Home-screen background
 
-The home screen can show photos, ambient video loops or a fireplace (Settings ›
-Background). The media is not part of the repository. On a device without
-media, the installer downloads `backgrounds.tar.gz` once from a GitHub release
-tagged `media`. Without that file, the home screen uses a plain background.
+Settings › Background chooses what the home screen shows. Nothing is stored on
+the device: every photo and video is loaded from the internet when it is shown.
 
-To provide media:
+- **Photos** come from [Pexels](https://www.pexels.com) in the chosen category
+  (Street photography, Animals & wildlife, Mountains & landscapes, … or Mix),
+  only large landscape originals. Photos need a free
+  [Pexels API key](https://www.pexels.com/api/): enter it under Settings ›
+  Background › Pexels API key. On the phone settings page, tap the text field
+  to type or paste it.
+- **Videos** are long YouTube videos in the chosen category (Fireplace,
+  Campfire, Drone flights, Ocean waves, …), played muted and without controls.
+  Each one starts at a random point.
 
-```bash
-node scripts/normalize-backgrounds.js   # UUID names, Pi-friendly H.264 video
-scripts/pack-media.sh public/backgrounds
-```
-
-Upload the resulting `backgrounds.tar.gz` as an asset of a release tagged
-`media`, and mark that release as a **pre-release** so that it never counts as
-the latest version. On a Pi you can also copy files straight into
-`/opt/raspicast/data/backgrounds/{default-images,default-videos,default-fireplaces}/`.
+A new photo or video follows after the chosen time. Shown items are
+remembered, so the screen rarely repeats itself. Without a Pexels key or an
+internet connection, the home screen uses a plain background. The categories
+and their search terms are in `public/ui/background-catalog.js`.
 
 ## Using it
 
@@ -133,7 +136,7 @@ opened from another device ask for the 6-digit access code shown on the TV.
 ```
 /opt/raspicast/releases/<version>   installed releases (active + previous)
 /opt/raspicast/current              → the active release
-/opt/raspicast/data                 settings, logs, certificate, backgrounds, update.log
+/opt/raspicast/data                 settings, logs, certificate, update.log
 /etc/raspicast/install.env          install options (reused by updates)
 ```
 

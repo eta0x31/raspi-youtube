@@ -4,12 +4,13 @@
 
 import { FocusManager } from './focus.js';
 import { icon } from './icons.js';
-import { row, toggle, stepper, swatch, elx, panelHead, sectionLabel } from './components.js';
+import { row, toggle, stepper, swatch, dialog, elx, panelHead, sectionLabel } from './components.js';
 import { buildNetwork } from './network.js';
 import { buildKeyboard } from './keyboard.js';
 import { buildAbout } from './about.js';
 import { buildSoftware, getUpdateInfo } from './update.js';
-import { BG_MODE_OPTIONS as MODE_OPTIONS, DURATION_OPTIONS, indexOfValue } from './settings-schema.js';
+import { indexOfValue } from './settings-schema.js';
+import { BG_MODE_OPTIONS, DURATION_OPTIONS, categoryOptions } from './background-catalog.js';
 
 // A standard settings panel: header (back button + title/subtitle), and a list.
 function makePanel(title, sub, onBack) {
@@ -51,7 +52,7 @@ export function buildSettingsRoot(ctx) {
     const set = ctx.state.settings;
     wifi._setValue(d.iface === 'wifi' && d.ssid ? d.ssid : d.iface === 'lan' ? 'Ethernet' : 'Not connected');
     appearance._setValue(ctx.PALETTES.find((p) => p.key === set.accent)?.name ?? '');
-    background._setValue(labelOf(MODE_OPTIONS, set.bg?.mode));
+    background._setValue(labelOf(BG_MODE_OPTIONS, set.bg?.mode));
     general._setValue(set.clock24 ? '24-hour' : '12-hour');
     castName._setValue(d.name || 'RaspiCast');
     getUpdateInfo(false)
@@ -86,132 +87,132 @@ function buildAppearance(ctx) {
   return { el, fm };
 }
 
-// ---- Background: mode, duration, fireplace picker --------------------------
+// ---- Background: mode, category, duration, Pexels key ----------------------
+// Photos come from Pexels (needs a free API key), videos from YouTube. Every
+// mode has its own category and its own time per item.
 function buildBackground(ctx) {
-  const { el, list, fm } = makePanel('Background', 'Ambient mode for the home screen', ctx.pop);
-  const bg = ctx.state.settings.bg;
+  const { el, list, fm } = makePanel('Background', 'What the home screen shows', ctx.pop);
+  const bg = () => ctx.state.settings.bg;
+  const key = (mode, field) => `${mode === 'photos' ? 'photo' : 'video'}${field}`;
 
-  // Duration applies to Image (per still) and Animation (per clip). Fireplaces
-  // loop one clip forever, so it's not used there.
-  const durationRow = stepper({
-    iconName: 'timer',
-    label: 'Duration',
-    options: DURATION_OPTIONS,
-    index: indexOfValue(DURATION_OPTIONS, bg.duration, 2),
-    onChange: (value) => ctx.saveSettings({ bg: { duration: value } }, true),
-  });
-
-  // Fireplaces mode: a live-preview picker on its own screen.
-  const fireplaceRow = row({
-    iconName: 'video',
-    label: 'Choose fireplace',
+  const categoryRow = row({
+    iconName: 'grid',
+    label: 'Category',
+    value: '',
     chevron: true,
-    onActivate: () => ctx.push(buildFireplacePicker(ctx)),
+    onActivate: () => ctx.push(buildCategoryPicker(ctx, bg().mode)),
   });
 
-  // Show only the rows that apply to the current mode (display:none drops them
-  // from the focus order too — FocusManager skips non-visible elements).
-  function reflectMode(mode) {
-    durationRow.style.display = mode === 'images' || mode === 'animation' ? '' : 'none';
-    fireplaceRow.style.display = mode === 'fireplaces' ? '' : 'none';
+  // the duration options differ per mode, so the stepper is rebuilt on a mode change
+  let durationRow = null;
+  function makeDurationRow(mode) {
+    const options = DURATION_OPTIONS[mode];
+    return stepper({
+      iconName: 'timer',
+      label: mode === 'photos' ? 'Time per photo' : 'Time per video',
+      options,
+      index: indexOfValue(options, bg()[key(mode, 'Duration')], 0),
+      onChange: (value) => ctx.saveSettings({ bg: { [key(mode, 'Duration')]: value } }, true),
+    });
   }
+
+  const pexelsRow = row({
+    iconName: 'lock',
+    label: 'Pexels API key',
+    value: '',
+    chevron: true,
+    onActivate: () => ctx.push(buildPexelsKey(ctx, () => loadStatus())),
+  });
+  let pexelsKeySet = null;
+  const loadStatus = () =>
+    fetch('/api/background/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st) => {
+        pexelsKeySet = !!st?.pexelsKey;
+        el._refresh();
+      })
+      .catch(() => {});
 
   const modeRow = stepper({
     iconName: 'image',
     label: 'Mode',
-    options: MODE_OPTIONS,
-    index: indexOfValue(MODE_OPTIONS, bg.mode, 0),
+    options: BG_MODE_OPTIONS,
+    index: indexOfValue(BG_MODE_OPTIONS, bg().mode, 0),
     onChange: (value) => {
-      reflectMode(value);
       ctx.saveSettings({ bg: { mode: value } }, true);
+      const next = makeDurationRow(value);
+      durationRow.replaceWith(next);
+      durationRow = next;
+      el._refresh();
     },
   });
 
-  list.append(modeRow, durationRow, fireplaceRow);
-  reflectMode(bg.mode);
+  durationRow = makeDurationRow(bg().mode);
+  list.append(modeRow, categoryRow, durationRow, pexelsRow);
+
+  el._refresh = () => {
+    const mode = bg().mode;
+    categoryRow._setValue(labelOf(categoryOptions(mode), bg()[key(mode, 'Category')]));
+    pexelsRow.style.display = mode === 'photos' ? '' : 'none';
+    pexelsRow._setValue(pexelsKeySet == null ? '' : pexelsKeySet ? 'Set' : 'Missing — photos need it');
+  };
+  el._refresh();
+  loadStatus();
   return { el, fm };
 }
 
-// ---- Fireplace picker: a carousel you page through with ◀ / ▶ ---------------
-// One focusable "carousel": Left/Right flips through the clips in place (see the
-// _page hook in app.js) and OK picks the one on screen (it then loops forever on
-// the home screen). The preview is a small home-screen mock-up — same scrim, a
-// miniature identity row and clock — so the user sees how it will really look.
-function buildFireplacePicker(ctx) {
-  const { el, list, fm } = makePanel('Fireplace', 'Browse with ◀ ▶ and pick one', ctx.pop);
-
-  const preview = document.createElement('video');
-  preview.className = 'fp-screen-video';
-  preview.muted = true;
-  preview.loop = true;
-  preview.playsInline = true;
-  preview.autoplay = true;
-
-  const screen = elx('div', 'fp-screen');
-  const scrim = elx('div', 'fp-screen-scrim');
-  const ui = elx('div', 'fp-screen-ui');
-  const top = elx('div', 'fp-screen-top');
-  top.append(icon('cast'), elx('span', 'fp-screen-name', ctx.state.device?.name || 'RaspiCast'));
-  const now = new Date();
-  const hh = ctx.state.settings.clock24
-    ? String(now.getHours()).padStart(2, '0')
-    : String(now.getHours() % 12 || 12);
-  const clock = elx('div', 'fp-screen-clock', `${hh}:${String(now.getMinutes()).padStart(2, '0')}`);
-  ui.append(top, clock);
-  screen.append(preview, scrim, ui);
-
-  // the carousel: ◀  [ preview ]  ▶ — a single focusable element
-  const carousel = elx('div', 'fp-carousel focusable');
-  carousel.setAttribute('data-focusable', '');
-  carousel.append(icon('chevronLeft', 'fp-arrow'), screen, icon('chevronRight', 'fp-arrow'));
-
-  const meta = elx('div', 'fp-meta t-caption', 'Loading…');
-  list.append(carousel, meta);
-
-  let fireplaces = [];
-  let idx = 0;
-  const selected = ctx.state.settings.bg.fireplace || '';
-
-  const render = () => {
-    if (!fireplaces.length) return;
-    const url = fireplaces[idx];
-    if (preview.getAttribute('src') !== url) {
-      preview.src = url;
-      preview.play?.().catch(() => {});
-    }
-    meta.textContent =
-      `Fireplace ${idx + 1} of ${fireplaces.length}` + (url === selected ? ' · current' : '');
-  };
-
-  carousel._page = (dir) => {
-    if (!fireplaces.length) return;
-    idx = (idx + dir + fireplaces.length) % fireplaces.length;
-    render();
-  };
-  carousel._activate = () => {
-    if (!fireplaces.length) return;
-    ctx.saveSettings({ bg: { fireplace: fireplaces[idx] } }, true);
-    ctx.pop();
-  };
-
-  fetch('/api/backgrounds')
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      fireplaces = Array.isArray(data?.fireplaces) ? data.fireplaces : [];
-      if (!fireplaces.length) {
-        meta.textContent = 'No fireplaces found.';
-        carousel.removeAttribute('data-focusable');
-        return;
-      }
-      const si = fireplaces.indexOf(selected);
-      idx = si >= 0 ? si : 0;
-      render();
-    })
-    .catch(() => {
-      meta.textContent = 'Could not load fireplaces.';
+// ---- Category picker: one row per category, the current one ticked -----------
+function buildCategoryPicker(ctx, mode) {
+  const { el, list, fm } = makePanel('Category', mode === 'photos' ? 'Photos from Pexels' : 'Videos from YouTube', ctx.pop);
+  const field = mode === 'photos' ? 'photoCategory' : 'videoCategory';
+  const current = ctx.state.settings.bg[field];
+  let currentRow = null;
+  for (const opt of categoryOptions(mode)) {
+    const r = row({
+      label: opt.label,
+      onActivate: () => {
+        ctx.saveSettings({ bg: { [field]: opt.value } }, true);
+        ctx.pop();
+      },
     });
-
+    if (opt.value === current) {
+      r.querySelector('.trail').appendChild(icon('check'));
+      currentRow = r;
+    }
+    list.appendChild(r);
+  }
+  // open on the ticked category
+  const focusFirst = fm.focusFirst.bind(fm);
+  fm.focusFirst = (preferred) => focusFirst(preferred || fm.current || currentRow);
   return { el, fm };
+}
+
+// ---- Pexels API key: entered once, checked against Pexels, kept on the device --
+function buildPexelsKey(ctx, onSaved) {
+  return buildKeyboard(ctx, {
+    title: 'Pexels API key',
+    label: 'Free at pexels.com/api — empty removes the key',
+    submitLabel: 'Save',
+    onSubmit: async (text) => {
+      ctx.pop();
+      try {
+        const r = await fetch('/api/background/pexels-key', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: text }),
+        });
+        const res = await r.json();
+        if (!res.ok) {
+          ctx.push(buildNotice(ctx, 'Key not saved', `Pexels did not accept the key (${res.error}).`));
+          return;
+        }
+      } catch { /* offline: nothing saved */ }
+      onSaved?.();
+    },
+  });
+}
+
+function buildNotice(ctx, title, body) {
+  const el = dialog({ title, body, actions: [{ label: 'OK', onActivate: () => ctx.pop() }] });
+  return { el, fm: new FocusManager(el) };
 }
 
 // ---- General: clock format -------------------------------------------------

@@ -20,7 +20,7 @@ html.web, html.web body { background: var(--surface-1); color: var(--text); font
 html.web * { -webkit-tap-highlight-color: transparent; }
 html.web [hidden] { display: none !important; }
 html.web, html.web * { cursor: auto; }
-html.web a, html.web button, html.web [data-focusable], html.web .ds-button { cursor: pointer; }
+html.web a, html.web button, html.web [data-focusable], html.web .ds-button, html.web .kb-field { cursor: pointer; }
 /* Larger screens (tablet / laptop): a slightly bigger, fixed scale. */
 @media (min-width: 700px) { html.web { font-size: 11px; } }
 
@@ -108,11 +108,6 @@ html.web .swatch-grid { grid-template-columns: repeat(2, 1fr); gap: var(--space-
 /* steppers: touch targets for ◀ ▶ */
 html.web .ds-stepper .arrow { opacity: 1; color: var(--text-muted); width: 2.5rem; height: 2.5rem; padding: 0.25rem; }
 html.web .ds-stepper .val { min-width: 7rem; }
-
-/* fireplace picker */
-html.web .fp-carousel { padding: 0; gap: var(--space-75); }
-html.web .fp-screen { flex: 1 1 auto; }
-html.web .fp-arrow { width: 2.5rem; height: 2.5rem; }
 
 /* dialogs fill the width */
 html.web .ds-dialog { max-width: calc(100% - 2 * var(--safe)); padding: var(--space-400); gap: var(--space-300); }

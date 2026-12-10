@@ -12,7 +12,7 @@
 // Env:  NO_BROWSER=1   don't spawn Chrome (headless smoke test)
 //       BRIDGE_PORT / DIAL_PORT   override ports
 //       DEVICE_NAME  cast target name shown in the YouTube app
-//       RASPICAST_DATA_DIR  where settings, logs and media live (see paths.js)
+//       RASPICAST_DATA_DIR  where settings and logs live (see paths.js)
 
 import { hideKioskCursor } from './KioskCursor.js';
 import { spawn } from 'node:child_process';
@@ -32,7 +32,8 @@ import ResumeStore from './ResumeStore.js';
 import WatchHistory from './WatchHistory.js';
 import SettingsStore from './SettingsStore.js';
 import AccessStore from './AccessStore.js';
-import { LocalFolderSource } from './BackgroundSource.js';
+import Backgrounds from './Backgrounds.js';
+import { normalizeBg } from '../public/ui/background-catalog.js';
 import { createLogger } from './logger.js';
 import SessionLog from './SessionLog.js';
 import SystemMonitor from './SystemMonitor.js';
@@ -41,7 +42,7 @@ import AudioMonitor from './AudioMonitor.js';
 import YtcrLogger from './YtcrLogger.js';
 import { getLanIp, getNetworkInfo, getMdnsName } from './net.js';
 import * as wifi from './wifi.js';
-import { APP_DIR, BG_DIR, dataPath, currentVersion } from './paths.js';
+import { APP_DIR, DATA_DIR, dataPath, currentVersion } from './paths.js';
 import Updater from './Updater.js';
 
 // Persistent session log — everything the receiver and browser report lands in a
@@ -71,7 +72,6 @@ const DIAL_PORT = Number(process.env.DIAL_PORT) || 8098;
 const DEFAULT_NAME = process.env.DEVICE_NAME || 'RaspiCast';
 let deviceName = systemPrefs.get().deviceName || DEFAULT_NAME;
 const BRIDGE_URL = `http://localhost:${BRIDGE_PORT}/`;
-// The home screen's ambient wallpapers live in BG_DIR (see paths.js).
 
 // Local dev kiosk launcher — the SAME Chromium + extension + flags the Pi uses,
 // so `npm start` on the Mac behaves like the TV. Single source of truth for the
@@ -293,15 +293,13 @@ async function main() {
     await ecp.start();
   }
 
-  // --- home-screen data: device/network, UI settings, ambient backgrounds -----
-  const settings = new SettingsStore(dataPath('.settings.json'), {
-    accent: 'coral',
-    clock24: true,
-    // mode: 'images' | 'animation' | 'fireplaces'
-    // duration: seconds per still (Image) and per clip before switching (Animation)
-    // fireplace: URL of the picked fireplace clip (Fireplaces mode)
-    bg: { mode: 'images', duration: 60, fireplace: '' },
-  });
+  // --- home-screen data: device/network, UI settings, backgrounds ------------
+  const settings = new SettingsStore(
+    dataPath('.settings.json'),
+    { accent: 'coral', clock24: true },
+    // bg: mode, category per mode, time per photo/video (public/ui/background-catalog.js)
+    (s) => ({ ...s, bg: normalizeBg(s.bg) })
+  );
   // Cached Wi-Fi link detail (ssid + signal). Refreshed by the network poll
   // below, not on every request, so the home screen stays cheap. net.js owns the
   // ip/iface classification; wifi.js adds the Wi-Fi specifics when on wlan0.
@@ -317,7 +315,7 @@ async function main() {
   }));
   bridge.setSettingsStore(settings);
   bridge.setWifi(wifi);
-  bridge.setBackgroundSource(new LocalFolderSource(BG_DIR), BG_DIR);
+  bridge.setBackgrounds(new Backgrounds(DATA_DIR, log));
 
   // Push device/network info to the page on connect and whenever the link changes
   // (so the home screen's network row updates by itself — no reload).

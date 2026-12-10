@@ -33,7 +33,7 @@ function pickPersonal(r, exclude) {
   return ids.find((id) => typeof id === 'string' && VIDEO_ID_RE.test(id) && !exclude.has(id)) || null;
 }
 
-function getInnertube() {
+export function getInnertube() {
   if (!innertubePromise) innertubePromise = Innertube.create();
   return innertubePromise;
 }

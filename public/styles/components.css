@@ -144,56 +144,6 @@
 }
 .swatch.selected .tick { opacity: 1; }
 
-/* ---- fireplace picker (carousel) ----------------------------------------- */
-/* ◀  [ preview ]  ▶  — one focusable element; Left/Right pages, OK picks. */
-.fp-carousel {
-  flex: none;
-  display: flex; align-items: center; justify-content: center;
-  gap: var(--space-200); padding: var(--space-200);
-  border-radius: var(--radius-lg);
-  transform: none; /* don't scale: the preview is large */
-}
-.fp-carousel.is-focused { box-shadow: 0 0 0 0.25rem var(--accent), 0 0 0 0.4375rem rgba(0, 0, 0, 0.55); }
-.fp-arrow { flex: none; width: 3rem; height: 3rem; color: var(--text-muted); }
-.fp-carousel.is-focused .fp-arrow { color: var(--text); }
-
-/* a 16:9 "screen" mirroring the home/idle layout. The height comes from a
- * padding-top ratio box (NOT aspect-ratio) so a flex parent can never compress it
- * out of 16:9; the video is object-fit:contain so the WHOLE clip is always shown,
- * never cropped. */
-.fp-screen {
-  flex: 0 1 44rem; position: relative;
-  border-radius: var(--radius-md); overflow: hidden;
-  background-color: #000;
-  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45);
-}
-.fp-screen::before { content: ''; display: block; padding-top: 56.25%; } /* 16:9 */
-.fp-screen-video {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; display: block;
-}
-.fp-meta { flex: none; text-align: center; color: var(--text-muted); margin-top: var(--space-100); }
-.fp-screen-scrim {
-  position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.25) 0%,
-    rgba(0, 0, 0, 0) 35%,
-    rgba(0, 0, 0, 0.35) 75%,
-    rgba(0, 0, 0, 0.6) 100%
-  );
-}
-.fp-screen-ui {
-  position: absolute; inset: 0;
-  display: flex; flex-direction: column; justify-content: space-between;
-  padding: var(--space-200);
-  color: #fff; text-shadow: 0 0.0625rem 0.25rem rgba(0, 0, 0, 0.6);
-}
-.fp-screen-top { display: flex; align-items: center; gap: var(--space-75); }
-.fp-screen-top .icon { width: 1rem; height: 1rem; color: #fff; }
-.fp-screen-name { font-size: 0.875rem; font-weight: 600; }
-.fp-screen-clock { font-size: 1.75rem; font-weight: 600; line-height: 1; }
-
 /* ---- dialog (modal) ------------------------------------------------------ */
 .ds-scrim {
   position: absolute; inset: 0; z-index: 60;

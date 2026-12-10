@@ -9,6 +9,8 @@ node_modules/
 /.system.json
 /.resume.json*
 /.history.json*
+/.bg-history.json
+/.pexels.json
 /logs/
 /.certs/
 /update.log
@@ -16,8 +18,3 @@ node_modules/
 
 # Written by install.sh into each installed release
 /RELEASE
-
-# Background media is not part of the repository (see README → Background media)
-/public/backgrounds/default-*/*
-!/public/backgrounds/default-*/.gitkeep
-/backgrounds.tar.gz

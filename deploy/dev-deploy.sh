@@ -29,7 +29,7 @@ echo "==> Syncing the working tree to ${TARGET}:~/${SRC}"
 rsync -az --delete -e "${SSH[*]}" \
   --exclude '.git' --exclude 'node_modules' --exclude '.DS_Store' \
   --exclude '/logs/' --exclude '/.certs/' --exclude '/.*.json' --exclude '/.*.json.*' \
-  --exclude '/update.log' --exclude '/public/backgrounds/default-*/*' \
+  --exclude '/update.log' \
   "${REPO_ROOT}/" "${TARGET}:${SRC}/"
 
 echo "==> Installing ${VERSION}"
