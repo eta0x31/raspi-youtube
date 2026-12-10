@@ -171,8 +171,8 @@ body { font-family: var(--font); color: var(--text); }
 }
 .home .hub-line.hub-code { color: var(--accent-hi); font-weight: 600; font-size: 1.35rem; }
 
-/* App tiles, bottom-right, level with the clock. Large, glassy cards with a
- * coloured icon badge per app (YouTube red, Screen Cast = accent). */
+/* Tiles, bottom-right, level with the clock. Large, glassy cards with a
+ * coloured icon badge (YouTube red, Screen Cast blue, Next amber). */
 .home .home-apps { display: flex; gap: var(--space-400); align-self: flex-start; }
 .home .app-tile {
   position: relative;
@@ -199,6 +199,7 @@ body { font-family: var(--font); color: var(--text); }
 }
 .home .app-tile[data-app="tvbrowse"] { --badge: #ff3b30; }
 .home .app-tile[data-app="screenshare"] { --badge: #4f8dff; }
+.home .app-tile[data-app="next"] { --badge: #f5a524; }
 .home .app-tile-icon { width: 4.5rem; height: 4.5rem; color: var(--badge, var(--text)); stroke: currentColor; }
 .home .app-tile-label { font-size: 1.9rem; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
 

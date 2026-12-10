@@ -4,7 +4,7 @@
 
 import { FocusManager } from './focus.js';
 import { icon } from './icons.js';
-import { row, toggle, stepper, swatch, dialog, elx, panelHead, sectionLabel } from './components.js';
+import { row, toggle, stepper, swatch, elx, panelHead, sectionLabel } from './components.js';
 import { buildNetwork } from './network.js';
 import { buildKeyboard } from './keyboard.js';
 import { buildAbout } from './about.js';
@@ -87,9 +87,9 @@ function buildAppearance(ctx) {
   return { el, fm };
 }
 
-// ---- Background: mode, category, duration, Pexels key ----------------------
-// Photos come from Pexels (needs a free API key), videos from YouTube. Every
-// mode has its own category and its own time per item.
+// ---- Background: mode, category, duration ---------------------------------
+// Photos come from Wikimedia Commons, videos from YouTube. Every mode has its
+// own category and its own time per item.
 function buildBackground(ctx) {
   const { el, list, fm } = makePanel('Background', 'What the home screen shows', ctx.pop);
   const bg = () => ctx.state.settings.bg;
@@ -116,23 +116,6 @@ function buildBackground(ctx) {
     });
   }
 
-  const pexelsRow = row({
-    iconName: 'lock',
-    label: 'Pexels API key',
-    value: '',
-    chevron: true,
-    onActivate: () => ctx.push(buildPexelsKey(ctx, () => loadStatus())),
-  });
-  let pexelsKeySet = null;
-  const loadStatus = () =>
-    fetch('/api/background/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((st) => {
-        pexelsKeySet = !!st?.pexelsKey;
-        el._refresh();
-      })
-      .catch(() => {});
-
   const modeRow = stepper({
     iconName: 'image',
     label: 'Mode',
@@ -148,22 +131,19 @@ function buildBackground(ctx) {
   });
 
   durationRow = makeDurationRow(bg().mode);
-  list.append(modeRow, categoryRow, durationRow, pexelsRow);
+  list.append(modeRow, categoryRow, durationRow);
 
   el._refresh = () => {
     const mode = bg().mode;
     categoryRow._setValue(labelOf(categoryOptions(mode), bg()[key(mode, 'Category')]));
-    pexelsRow.style.display = mode === 'photos' ? '' : 'none';
-    pexelsRow._setValue(pexelsKeySet == null ? '' : pexelsKeySet ? 'Set' : 'Missing — photos need it');
   };
   el._refresh();
-  loadStatus();
   return { el, fm };
 }
 
 // ---- Category picker: one row per category, the current one ticked -----------
 function buildCategoryPicker(ctx, mode) {
-  const { el, list, fm } = makePanel('Category', mode === 'photos' ? 'Photos from Pexels' : 'Videos from YouTube', ctx.pop);
+  const { el, list, fm } = makePanel('Category', mode === 'photos' ? 'Photos from Wikimedia Commons' : 'Videos from YouTube', ctx.pop);
   const field = mode === 'photos' ? 'photoCategory' : 'videoCategory';
   const current = ctx.state.settings.bg[field];
   let currentRow = null;
@@ -185,34 +165,6 @@ function buildCategoryPicker(ctx, mode) {
   const focusFirst = fm.focusFirst.bind(fm);
   fm.focusFirst = (preferred) => focusFirst(preferred || fm.current || currentRow);
   return { el, fm };
-}
-
-// ---- Pexels API key: entered once, checked against Pexels, kept on the device --
-function buildPexelsKey(ctx, onSaved) {
-  return buildKeyboard(ctx, {
-    title: 'Pexels API key',
-    label: 'Free at pexels.com/api — empty removes the key',
-    submitLabel: 'Save',
-    onSubmit: async (text) => {
-      ctx.pop();
-      try {
-        const r = await fetch('/api/background/pexels-key', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: text }),
-        });
-        const res = await r.json();
-        if (!res.ok) {
-          ctx.push(buildNotice(ctx, 'Key not saved', `Pexels did not accept the key (${res.error}).`));
-          return;
-        }
-      } catch { /* offline: nothing saved */ }
-      onSaved?.();
-    },
-  });
-}
-
-function buildNotice(ctx, title, body) {
-  const el = dialog({ title, body, actions: [{ label: 'OK', onActivate: () => ctx.pop() }] });
-  return { el, fm: new FocusManager(el) };
 }
 
 // ---- General: clock format -------------------------------------------------

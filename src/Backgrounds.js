@@ -1,13 +1,15 @@
 // Home-screen backgrounds from the internet — nothing is stored on the device or
 // in the repository except a short "already shown" list.
 //
-//   photos  Pexels API (curated stock photos, free to use; needs a free API key)
+//   photos  Wikimedia Commons "Featured pictures" (anonymous API, no key)
 //   videos  YouTube search through youtubei.js (anonymous, no key)
 //
 // The kiosk asks for one item at a time (next()); behind that, every
 // mode+category keeps a small shuffled pool that is refilled from a random
-// search term and a random result page, so the screen rarely repeats itself.
-// Shown and broken items are remembered in DATA_DIR/.bg-history.json.
+// source of the category (a random sample of a Commons category tree, or a
+// YouTube search term with random extra result pages), so the screen rarely
+// repeats itself. Shown, skipped and broken items are remembered in
+// DATA_DIR/.bg-history.json.
 //
 //   next('photos', 'street') -> { kind: 'photo', id, url }
 //   next('videos', 'fireplace') -> { kind: 'video', id, videoId, start }
@@ -16,17 +18,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CATEGORIES, MIX } from '../public/ui/background-catalog.js';
 import { getInnertube } from './AutoplayResolver.js';
+import { currentVersion } from './paths.js';
 
-const PEXELS_API = 'https://api.pexels.com/v1';
-const PER_PAGE = 80;
-const MAX_PAGE = 40; // deep result pages drift off-topic
+// Wikimedia asks automated clients to name themselves in the User-Agent.
+const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+const COMMONS_HEADERS = { 'User-Agent': `RaspiCast/${currentVersion()} (home-screen backgrounds; +https://github.com/eta0x31/raspi-youtube)` };
+const COMMONS_SAMPLE = 50;
 const SEEN_MAX = 3000;
 const BLOCKED_MAX = 2000;
 
-// photo quality: big originals in a landscape ratio that fills a 16:9 screen
+// photo quality: big originals (served scaled to the TV) in a landscape ratio
+// that fills a 16:9 screen
 const MIN_PHOTO_WIDTH = 3000;
-const MIN_RATIO = 1.4;
-const MAX_RATIO = 2.1;
+const PHOTO_WIDTH = 1920; // one of the thumbnail sizes Wikimedia keeps ready
+const MIN_RATIO = 1.3;
+const MAX_RATIO = 2.2;
 
 // video quality: long, not live, not a short / compilation
 const MIN_VIDEO_SECONDS = 20 * 60;
@@ -44,46 +50,24 @@ function shuffle(list) {
 
 export default class Backgrounds {
   #historyFile;
-  #keyFile;
   #logger;
   #pools = new Map(); // "mode:category" -> items
   #refills = new Map(); // "mode:category" -> pending refill promise
-  #totals = new Map(); // pexels query -> total_results
   #seen = new Set(); // insertion-ordered: oldest first
   #blocked = new Set();
-  #key = '';
   #saveTimer = null;
 
   constructor(dataDir, logger = console) {
     this.#historyFile = path.join(dataDir, '.bg-history.json');
-    this.#keyFile = path.join(dataDir, '.pexels.json');
     this.#logger = logger;
     const history = this.#read(this.#historyFile);
     for (const id of history.seen || []) this.#seen.add(id);
     for (const id of history.blocked || []) this.#blocked.add(id);
-    this.#key = String(this.#read(this.#keyFile).key || '');
   }
 
   // ---- public API -----------------------------------------------------------
 
-  get hasPexelsKey() {
-    return this.#key !== '';
-  }
-
-  /** Check a Pexels API key against the API and store it. '' removes it. */
-  async setPexelsKey(key) {
-    const k = String(key || '').trim();
-    if (k) {
-      const res = await fetch(`${PEXELS_API}/curated?per_page=1`, { headers: { Authorization: k } });
-      if (!res.ok) return { ok: false, error: res.status === 401 ? 'invalid key' : `Pexels answered ${res.status}` };
-    }
-    this.#key = k;
-    this.#write(this.#keyFile, { key: k });
-    for (const id of [...this.#pools.keys()]) if (id.startsWith('photos:')) this.#pools.delete(id);
-    return { ok: true };
-  }
-
-  /** The next item to show, or null (no key, offline, nothing found). */
+  /** The next item to show, or null (offline, nothing found). */
   async next(mode, category) {
     if (!CATEGORIES[mode]) return null;
     const id = `${mode}:${category}`;
@@ -97,7 +81,7 @@ export default class Backgrounds {
     return item;
   }
 
-  /** The kiosk could not play this item (e.g. embedding disabled): never pick it again. */
+  /** Never pick this item again: the viewer skipped it, or the kiosk could not show it. */
   reject(id) {
     if (typeof id !== 'string' || !id) return;
     this.#blocked.add(id);
@@ -124,11 +108,10 @@ export default class Backgrounds {
     return this.#refills.get(id);
   }
 
-  // A random search term of the category (or of any category for "mix").
-  #query(mode, category) {
+  // The category (a random one for "mix").
+  #category(mode, category) {
     const cats = CATEGORIES[mode];
-    const cat = category === MIX ? pick(cats) : cats.find((c) => c.key === category) || cats[0];
-    return pick(cat.queries);
+    return category === MIX ? pick(cats) : cats.find((c) => c.key === category) || cats[0];
   }
 
   // Prefer items not shown yet; when a search only brings known ones, repeat.
@@ -138,29 +121,39 @@ export default class Backgrounds {
     return unseen.length ? unseen : usable;
   }
 
+  // A random sample of big landscape photos from one Commons category tree.
   async #searchPhotos(category) {
-    if (!this.#key) return [];
-    const query = this.#query('photos', category);
-    const total = this.#totals.get(query);
-    const pages = total ? Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE)) : 1;
-    const page = 1 + Math.floor(Math.random() * pages);
-    const params = new URLSearchParams({ query, orientation: 'landscape', size: 'large', per_page: String(PER_PAGE), page: String(page) });
-    const res = await fetch(`${PEXELS_API}/search?${params}`, { headers: { Authorization: this.#key } });
-    if (!res.ok) throw new Error(`Pexels answered ${res.status}`);
+    const source = pick(this.#category('photos', category).sources);
+    const params = new URLSearchParams({
+      action: 'query',
+      format: 'json',
+      formatversion: '2',
+      generator: 'search',
+      gsrsearch: `deepcat:"${source}" filew:>${MIN_PHOTO_WIDTH - 1} filetype:bitmap`,
+      gsrnamespace: '6',
+      gsrlimit: String(COMMONS_SAMPLE),
+      gsrsort: 'random',
+      prop: 'imageinfo',
+      iiprop: 'url|size',
+      iiurlwidth: String(PHOTO_WIDTH),
+    });
+    const res = await fetch(`${COMMONS_API}?${params}`, { headers: COMMONS_HEADERS });
+    if (!res.ok) throw new Error(`Wikimedia Commons answered ${res.status}`);
     const data = await res.json();
-    if (Number.isFinite(data.total_results)) this.#totals.set(query, data.total_results);
-    const photos = (data.photos || []).filter((p) => {
-      const ratio = p.width / p.height;
-      return p.width >= MIN_PHOTO_WIDTH && ratio >= MIN_RATIO && ratio <= MAX_RATIO && p.src?.original;
+    if (data.error) throw new Error(`Wikimedia Commons: ${data.error.info || data.error.code}`);
+    const photos = (data.query?.pages || []).filter((p) => {
+      const info = p.imageinfo?.[0];
+      const ratio = info ? info.width / info.height : 0;
+      return info?.thumburl && ratio >= MIN_RATIO && ratio <= MAX_RATIO;
     });
     return this.#fresh(
-      photos.map((p) => ({ kind: 'photo', id: `pexels:${p.id}`, url: `${p.src.original}?auto=compress&cs=tinysrgb&w=1920` }))
+      photos.map((p) => ({ kind: 'photo', id: `commons:${p.pageid}`, url: p.imageinfo[0].thumburl.split('?')[0] }))
     );
   }
 
   async #searchVideos(category) {
     const yt = await getInnertube();
-    const query = this.#query('videos', category);
+    const query = pick(this.#category('videos', category).queries);
     let search = await yt.search(query, { type: 'video', duration: 'over_twenty_mins', features: ['4k'] });
     const found = [...search.videos];
     // a random number of extra result pages, so the same term brings new videos
@@ -212,7 +205,7 @@ export default class Backgrounds {
   #write(file, data) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+      fs.writeFileSync(file, JSON.stringify(data));
     } catch (err) {
       this.#logger.warn?.(`[backgrounds] could not write ${path.basename(file)}: ${err.message}`);
     }

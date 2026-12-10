@@ -6,3 +6,5 @@
 
 # Background media of the local Image/Animation/Fireplaces modes (until v1.0.1)
 /opt/raspicast/data/backgrounds
+# Pexels API key of the photo background (v1.1.0)
+/opt/raspicast/data/.pexels.json

@@ -1,5 +1,5 @@
-// The home (idle) screen: identity, clock, network status, the app tiles
-// (YouTube, Screen Cast), and one QR card (titled "Settings") that opens the Pi's web hub (Settings / Screen share) on a
+// The home (idle) screen: identity, clock, network status, the tiles (YouTube,
+// Screen Cast, and "Next" to skip the background photo/video), and one QR card (titled "Settings") that opens the Pi's web hub (Settings / Screen share) on a
 // phone. This module owns the content and keeps it current; the background, scrim
 // and burn-in drift are styling.
 
@@ -20,7 +20,7 @@ const HOME_APPS = [
   { id: 'screenshare', label: 'Screen Cast', iconName: 'cast' },
 ];
 
-export function buildHome({ state, openSettings, openApp }) {
+export function buildHome({ state, openSettings, openApp, nextBackground }) {
   const el = elx('div', 'home');
 
   // identity (top-left)
@@ -78,6 +78,17 @@ export function buildHome({ state, openSettings, openApp }) {
     return tile;
   });
 
+  // "Next": skip the background photo/video on screen; labelled after the mode
+  const nextTile = elx('div', 'app-tile focusable');
+  nextTile.setAttribute('data-focusable', '');
+  nextTile.dataset.app = 'next';
+  const nextBadge = elx('span', 'app-tile-badge');
+  nextBadge.appendChild(icon('forward', 'app-tile-icon'));
+  const nextLabel = elx('span', 'app-tile-label');
+  nextTile.append(nextBadge, nextLabel);
+  nextTile._activate = () => nextBackground?.();
+  appsRow.appendChild(nextTile);
+
   bottom.append(left, appsRow);
   el.appendChild(bottom);
 
@@ -96,6 +107,10 @@ export function buildHome({ state, openSettings, openApp }) {
       text = `${h}:${m} ${ampm}`;
     }
     clock.textContent = text;
+  }
+
+  function renderNext() {
+    nextLabel.textContent = state.settings.bg?.mode === 'videos' ? 'Next video' : 'Next photo';
   }
 
   function renderHubCard() {
@@ -178,6 +193,7 @@ export function buildHome({ state, openSettings, openApp }) {
   renderClock();
   renderDevice();
   renderConnections();
+  renderNext();
 
-  return { el, fm, firstFocus: appTiles[0], renderClock, renderDevice, renderConnections };
+  return { el, fm, firstFocus: appTiles[0], renderClock, renderDevice, renderConnections, renderNext };
 }

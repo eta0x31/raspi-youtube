@@ -1,31 +1,37 @@
 // Home-screen background catalog — the ONE list of background modes, categories
-// and their search terms. Pure data, no DOM: the settings UI (TV + web) imports it
-// for the category pickers, the receiver (src/Backgrounds.js) for the searches.
+// and their sources. Pure data, no DOM: the settings UI (TV + web) imports it for
+// the category pickers, the receiver (src/Backgrounds.js) for the searches.
 //
-//   photos  stills from the Pexels API (needs a free API key)
-//   videos  muted, control-less YouTube videos found with an anonymous search
+//   photos  "Featured pictures" of Wikimedia Commons — the best photos there, as
+//           voted by its community; free licences, no API key. `sources` are
+//           Commons categories, searched including all their subcategories.
+//   videos  muted, control-less YouTube videos found with an anonymous search;
+//           `queries` are search terms
 //
-// Each category searches with several terms, so one pick still brings variety.
-// `mix` draws from every category of its mode.
+// Each refill uses one random source / term of the category, so one pick still
+// brings variety. `mix` draws from every category of its mode.
 
 export const MIX = 'mix';
 
+const featured = (...subjects) => subjects.map((s) => `Featured pictures of ${s}`);
+
 export const PHOTO_CATEGORIES = [
-  { key: 'street', label: 'Street photography', queries: ['street photography', 'urban street night', 'city life candid'] },
-  { key: 'animals', label: 'Animals & wildlife', queries: ['wildlife photography', 'wild animals nature', 'birds wildlife'] },
-  { key: 'mountains', label: 'Mountains & landscapes', queries: ['mountain landscape', 'alps panorama', 'valley landscape sunrise'] },
-  { key: 'ocean', label: 'Ocean & coast', queries: ['ocean waves', 'coastline aerial', 'beach sunset'] },
-  { key: 'forest', label: 'Forest', queries: ['forest landscape', 'misty forest', 'autumn forest path'] },
-  { key: 'desert', label: 'Desert', queries: ['desert dunes', 'desert landscape', 'canyon landscape'] },
-  { key: 'architecture', label: 'Architecture', queries: ['modern architecture', 'architecture building facade', 'interior architecture'] },
-  { key: 'cities', label: 'Cities at night', queries: ['city skyline night', 'city lights night', 'night cityscape'] },
-  { key: 'aerial', label: 'Aerial views', queries: ['aerial view landscape', 'drone photography', 'aerial city'] },
-  { key: 'stars', label: 'Night sky & stars', queries: ['milky way', 'starry night sky', 'night sky landscape'] },
-  { key: 'autumn', label: 'Autumn', queries: ['autumn landscape', 'fall foliage', 'autumn leaves'] },
-  { key: 'winter', label: 'Winter & snow', queries: ['winter landscape snow', 'snowy mountains', 'frozen lake'] },
-  { key: 'flowers', label: 'Flowers & macro', queries: ['flower macro', 'flower field', 'botanical close up'] },
-  { key: 'minimal', label: 'Minimal & abstract', queries: ['minimalist photography', 'abstract background', 'minimal landscape'] },
-  { key: 'bw', label: 'Black & white', queries: ['black and white photography', 'black and white landscape', 'monochrome street'] },
+  { key: 'landscapes', label: 'Landscapes', sources: featured('landscapes') },
+  { key: 'mountains', label: 'Mountains & volcanoes', sources: featured('mountains', 'volcanoes') },
+  { key: 'water', label: 'Lakes, rivers & waterfalls', sources: featured('lakes', 'watercourses', 'waterfalls') },
+  { key: 'coasts', label: 'Coasts & islands', sources: featured('coasts', 'islands') },
+  { key: 'countryside', label: 'Forests & countryside', sources: featured('forests', 'parks', 'agriculture') },
+  { key: 'animals', label: 'Animals', sources: featured('animals', 'mammals') },
+  { key: 'birds', label: 'Birds', sources: featured('birds') },
+  { key: 'underwater', label: 'Underwater', sources: ['Featured pictures taken underwater'] },
+  { key: 'plants', label: 'Plants & flowers', sources: featured('plants') },
+  { key: 'cities', label: 'Cities & skylines', sources: featured('cityscapes', 'skylines') },
+  { key: 'night', label: 'Night & twilight', sources: ['Featured night photography', ...featured('twilights')] },
+  { key: 'architecture', label: 'Architecture & castles', sources: featured('buildings', 'castles') },
+  { key: 'interiors', label: 'Interiors', sources: featured('building interiors') },
+  { key: 'bridges', label: 'Bridges', sources: featured('bridges') },
+  { key: 'sky', label: 'Clouds & sky', sources: featured('clouds') },
+  { key: 'space', label: 'Space', sources: featured('astronomy', 'galaxies') },
 ];
 
 export const VIDEO_CATEGORIES = [
@@ -77,7 +83,7 @@ export const DURATION_OPTIONS = {
 
 export const BG_DEFAULTS = {
   mode: 'photos',
-  photoCategory: 'mountains',
+  photoCategory: 'landscapes',
   videoCategory: 'fireplace',
   photoDuration: 60,
   videoDuration: 600,

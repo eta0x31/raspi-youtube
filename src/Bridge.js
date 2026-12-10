@@ -150,8 +150,8 @@ export default class Bridge extends EventEmitter {
     });
 
     // ---- home-screen background (see src/Backgrounds.js) -------------------
-    // The next photo/video for the kiosk; null when there is none (no Pexels
-    // key, offline, nothing found) — the home screen then stays plain.
+    // The next photo/video for the kiosk; null when there is none (offline,
+    // nothing found) — the home screen then stays plain.
     app.get('/api/background/next', async (req, res) => {
       try {
         res.json((await this.#backgrounds?.next(String(req.query.mode), String(req.query.category))) ?? null);
@@ -160,24 +160,10 @@ export default class Bridge extends EventEmitter {
         res.json(null);
       }
     });
-    // The kiosk could not play an item (embedding disabled, …): skip it for good.
+    // The viewer skipped an item, or the kiosk could not show it: never again.
     app.post('/api/background/reject', (req, res) => {
       this.#backgrounds?.reject(req.body?.id);
       res.sendStatus(204);
-    });
-    // Whether a Pexels key is set (the key itself never leaves the device).
-    app.get('/api/background/status', (_req, res) => {
-      res.json({ pexelsKey: !!this.#backgrounds?.hasPexelsKey });
-    });
-    app.post('/api/background/pexels-key', async (req, res) => {
-      if (!this.#backgrounds) return res.sendStatus(503);
-      try {
-        const result = await this.#backgrounds.setPexelsKey(req.body?.key);
-        if (result.ok) this.send({ type: 'settings', settings: this.#settingsStore?.get() ?? {} });
-        res.json(result);
-      } catch (err) {
-        res.json({ ok: false, error: err.message });
-      }
     });
 
     // ---- Wi-Fi management (Settings → Wi-Fi) --------------------------------
@@ -313,8 +299,8 @@ export default class Bridge extends EventEmitter {
 
   // Path prefixes that require the 6-digit code from non-local clients. The kiosk
   // (localhost) bypasses all of this. `/share` covers the sender page + its WebRTC
-  // signaling APIs; `/config`+`/settings`+`/api/wifi`+`/api/system`+`/api/background`
-  // the mobile settings (About/logs/rename/Pexels key); `/logs`
+  // signaling APIs; `/config`+`/settings`+`/api/wifi`+`/api/system` the mobile
+  // settings (About/logs/rename); `/api/background` is for the kiosk only; `/logs`
   // is diagnostic and not for the whole LAN.
   #protectedPath(p) {
     return ['/go', '/config', '/share', '/settings', '/remote', '/api/wifi', '/api/remote', '/api/system', '/api/update', '/api/background', '/logs'].some(

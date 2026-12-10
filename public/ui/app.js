@@ -42,6 +42,7 @@ const home = buildHome({
   openSettings: () => push(buildSettingsRoot(ctx)),
   // The app manager installs window.RaspiHome.openApp (it owns foreground switching).
   openApp: (id) => window.RaspiHome?.openApp?.(id),
+  nextBackground: () => background.next(),
 });
 background.homeEl = home.el;
 
@@ -181,7 +182,13 @@ async function saveSettings(patch, applyBg = false) {
   } catch {
     /* kiosk is offline-tolerant; the in-memory value still applies */
   }
-  if (applyBg) background.apply(state.settings.bg);
+  if (applyBg) applyBackground();
+}
+
+// The background follows the settings; the "Next" tile is labelled after its mode.
+function applyBackground() {
+  background.apply(state.settings.bg);
+  home.renderNext();
 }
 
 function applyAccent(key) {
@@ -238,7 +245,7 @@ async function loadInitial() {
   applyAccent(state.settings.accent);
   home.renderClock();
   home.renderDevice();
-  await background.apply(state.settings.bg);
+  applyBackground();
   background.setActive(!idleEl.classList.contains('hidden'));
 }
 
@@ -270,7 +277,7 @@ function applySettings(set) {
   mergeSettings(set);
   applyAccent(state.settings.accent);
   home.renderClock();
-  background.apply(state.settings.bg);
+  applyBackground();
 }
 
 // Connected senders + the first-video "preparing" hand-off (driven by the manager).

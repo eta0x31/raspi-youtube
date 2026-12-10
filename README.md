@@ -103,22 +103,22 @@ Release tags must look like `vMAJOR.MINOR.PATCH`.
 ## Home-screen background
 
 Settings › Background chooses what the home screen shows. Nothing is stored on
-the device: every photo and video is loaded from the internet when it is shown.
+the device and nothing needs to be set up: every photo and video is loaded from
+the internet when it is shown.
 
-- **Photos** come from [Pexels](https://www.pexels.com) in the chosen category
-  (Street photography, Animals & wildlife, Mountains & landscapes, … or Mix),
-  only large landscape originals. Photos need a free
-  [Pexels API key](https://www.pexels.com/api/): enter it under Settings ›
-  Background › Pexels API key. On the phone settings page, tap the text field
-  to type or paste it.
+- **Photos** are "Featured pictures" from
+  [Wikimedia Commons](https://commons.wikimedia.org): the photos its community
+  voted the best, freely licensed. Choose a category (Landscapes, Mountains &
+  volcanoes, Animals, Cities & skylines, Space, … or Mix); only large
+  landscape-format photos are shown.
 - **Videos** are long YouTube videos in the chosen category (Fireplace,
   Campfire, Drone flights, Ocean waves, …), played muted and without controls.
-  Each one starts at a random point.
 
-A new photo or video follows after the chosen time. Shown items are
-remembered, so the screen rarely repeats itself. Without a Pexels key or an
-internet connection, the home screen uses a plain background. The categories
-and their search terms are in `public/ui/background-catalog.js`.
+A new photo or video follows after the chosen time. The **Next** tile on the
+home screen skips the one on screen; a skipped photo or video does not come
+back. Shown items are remembered, so the screen rarely repeats itself. Without
+an internet connection, the home screen uses a plain background. The
+categories and their sources are in `public/ui/background-catalog.js`.
 
 ## Using it
 

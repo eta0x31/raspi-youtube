@@ -12,8 +12,9 @@
 // (not paused) whenever the home screen is not active — a cast, Browse, screen
 // share, or a cast being prepared behind the home screen (see app.js).
 //
-// When there is nothing to show (no Pexels key, offline, nothing found) the home
-// screen keeps its plain colour and tries again a little later.
+// next() skips what is on screen (the home screen's "Next" tile); a skipped item
+// never comes back. When there is nothing to show (offline, nothing found) the
+// home screen keeps its plain colour and tries again a little later.
 
 const FADE_MS = 800; // matches the opacity transitions in home.css
 const RETRY_MS = 30000;
@@ -35,7 +36,7 @@ export class BackgroundController {
     this.b = document.createElement('div');
     this.a.className = this.b.className = 'bg-layer';
     this.front = this.a;
-    this.hasPhoto = false;
+    this.photoItem = null; // the photo on screen
 
     // the video player lives in this box (created on demand, see _ensurePlayer)
     this.videoBox = document.createElement('div');
@@ -53,17 +54,26 @@ export class BackgroundController {
   /**
    * Apply the background settings ({ mode, photoCategory, videoCategory,
    * photoDuration, videoDuration }) and start over with a fresh item. Unchanged
-   * settings keep what is on screen; with nothing on screen (e.g. a Pexels key
-   * was just entered) it tries again right away.
+   * settings (e.g. only the accent colour changed) keep what is on screen.
    */
   apply(bg) {
-    const showing = this.hasPhoto || !!this.videoItem;
+    const showing = !!(this.photoItem || this.videoItem);
     if (showing && JSON.stringify(bg) === JSON.stringify(this.bg)) return;
     this.bg = { ...bg };
     this._stop();
     this._clearPhotos();
     this._destroyPlayer();
     if (this.active) this._start();
+  }
+
+  /** Skip what is on screen — it never comes back — and show the next item now. */
+  next() {
+    if (!this.active || !this.bg) return;
+    // a video counts as shown once it plays (its start timer is cleared then)
+    const shown = this._photos ? this.photoItem : !this.startTimer && this.videoItem;
+    if (shown) this._reject(shown);
+    this._stop();
+    this._advance();
   }
 
   setActive(active) {
@@ -115,7 +125,7 @@ export class BackgroundController {
     }
     if (gen !== this.gen || !this.active) return;
     if (!item) {
-      if (!this.hasPhoto && !this.videoItem) this._setOverMedia(false);
+      if (!this.photoItem && !this.videoItem) this._setOverMedia(false);
       this._schedule(RETRY_MS);
       return;
     }
@@ -133,7 +143,7 @@ export class BackgroundController {
     const pre = new Image();
     pre.onload = () => {
       if (gen !== this.gen) return;
-      this._swapPhoto(item.url);
+      this._swapPhoto(item);
       this._schedule(this.bg.photoDuration * 1000);
     };
     pre.onerror = () => {
@@ -144,14 +154,14 @@ export class BackgroundController {
     pre.src = item.url;
   }
 
-  _swapPhoto(url) {
+  _swapPhoto(item) {
     const back = this.front === this.a ? this.b : this.a;
-    back.style.backgroundImage = `url("${url}")`;
+    back.style.backgroundImage = `url("${item.url}")`;
     back.classList.add('show');
     this.front.classList.remove('show');
     const old = this.front;
     this.front = back;
-    this.hasPhoto = true;
+    this.photoItem = item;
     this._setOverMedia(true);
     // free the outgoing image after the crossfade
     setTimeout(() => {
@@ -164,7 +174,7 @@ export class BackgroundController {
       layer.classList.remove('show');
       layer.style.backgroundImage = '';
     }
-    this.hasPhoto = false;
+    this.photoItem = null;
     if (!this.videoItem) this._setOverMedia(false);
   }
 
@@ -260,7 +270,7 @@ export class BackgroundController {
     this.player = this.playerReady = this.videoItem = null;
     this.videoBox.classList.remove('show');
     this.videoBox.replaceChildren();
-    if (!this.hasPhoto) this._setOverMedia(false);
+    if (!this.photoItem) this._setOverMedia(false);
   }
 
   _reject(item) {

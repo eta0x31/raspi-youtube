@@ -149,7 +149,7 @@ window.addEventListener('keydown', (e) => {
 // ---- touch / click (maps onto the component contract) -----------------------
 stack.addEventListener('click', (e) => {
   // The text field of an on-screen keyboard: type or paste with the phone's own
-  // keyboard (a long Wi-Fi password or API key is no fun key by key).
+  // keyboard (a long Wi-Fi password is no fun key by key).
   const screen = activeScreen()?.el;
   if (screen?._typeChar && e.target.closest('.kb-field')) {
     const text = window.prompt(screen.querySelector('.phead h1')?.textContent || 'Text');
