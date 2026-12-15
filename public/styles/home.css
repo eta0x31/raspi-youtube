@@ -14,7 +14,7 @@ body { font-family: var(--font); color: var(--text); }
   transition: opacity var(--dur) var(--ease);
 }
 /* While casting the manager adds .hidden. opacity:0 alone does NOT stop CSS
- * animations or free the compositor layer, so the burn-in drift kept
+ * animations or free the compositor layer, so idle animations kept
  * recompositing a full-screen 1080p surface BEHIND the video — stealing GPU from
  * decode (buffering) and starving the audio thread (dropouts). Stop every idle
  * animation and drop the layer out of the render tree while hidden. */
@@ -65,13 +65,10 @@ body { font-family: var(--font); color: var(--text); }
   position: absolute; inset: 0; z-index: 2;
   padding: var(--safe);
   display: flex; flex-direction: column;
-  /* Burn-in pixel shift. Uses steps() so the transform JUMPS to each new offset
-   * instead of interpolating 60 fps: on the Pi's GL compositor a continuously
-   * animating full-screen layer forces a 1080p recomposite every frame (~half a
-   * core on the GPU process, measured), which starves video decode + the audio
-   * thread while casting. Discrete jumps recomposite only ~once a minute — the
-   * pixels still move enough to protect the panel, at near-zero sustained cost. */
-  animation: drift 300s steps(1, end) infinite;
+  /* No burn-in pixel shift: the old `drift` animation moved the whole home screen
+   * by up to ~0.6 % every 75 s and snapped back whenever the overlay reappeared —
+   * it read as the tiles "jumping". Burn-in is guarded by dimming after
+   * inactivity (Settings › Dimming) and the changing background instead. */
   transition: opacity var(--dur) var(--ease);
 }
 /* text over a photo/video gets a soft shadow so it stays legible */
@@ -172,7 +169,7 @@ body { font-family: var(--font); color: var(--text); }
 .home .hub-line.hub-code { color: var(--accent-hi); font-weight: 600; font-size: 1.35rem; }
 
 /* Tiles, bottom-right, level with the clock. Large, glassy cards with a
- * coloured icon badge (YouTube red, Screen Cast blue, Next amber). */
+ * white line-icon badge. */
 .home .home-apps { display: flex; gap: var(--space-400); align-self: flex-start; }
 .home .app-tile {
   position: relative;
@@ -197,22 +194,13 @@ body { font-family: var(--font); color: var(--text); }
 .home .app-tile-badge {
   display: flex; align-items: center; justify-content: center;
 }
-.home .app-tile[data-app="tvbrowse"] { --badge: #ff3b30; }
-.home .app-tile[data-app="screenshare"] { --badge: #4f8dff; }
-.home .app-tile[data-app="next"] { --badge: #f5a524; }
-.home .app-tile-icon { width: 4.5rem; height: 4.5rem; color: var(--badge, var(--text)); stroke: currentColor; }
+/* White line icons; stroke-width 1 at 4.5rem renders about as thick as the
+ * settings badge icon (stroke-width 2 at 2.2rem). */
+.home .app-tile-icon { width: 4.5rem; height: 4.5rem; color: var(--text); stroke: currentColor; stroke-width: 1; }
 .home .app-tile-label { font-size: 1.9rem; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
 
 /* dim after inactivity (second burn-in guard); background keeps moving */
 #idle.dimmed .home { opacity: 0.62; }
-
-@keyframes drift {
-  0%   { transform: translate(0, 0); }
-  25%  { transform: translate(0.6%, -0.5%); }
-  50%  { transform: translate(-0.5%, 0.5%); }
-  75%  { transform: translate(0.4%, 0.5%); }
-  100% { transform: translate(0, 0); }
-}
 
 /* ---- settings panels (pushed over the home screen) ----------------------- */
 /* One centred content column (--panel-w) on every screen; the horizontal
@@ -249,9 +237,9 @@ body { font-family: var(--font); color: var(--text); }
 }
 .plist > .psection:first-child { padding-top: 0; }
 
+/* an explanatory line under a group of rows */
+.phint { color: var(--text-muted); padding: var(--space-200) var(--space-400) 0; margin: 0; max-width: 60rem; }
+
 /* a settings row whose control is disabled in the current mode */
 .ds-row.muted { opacity: 0.4; }
 
-@media (prefers-reduced-motion: reduce) {
-  .home { animation: none; }
-}

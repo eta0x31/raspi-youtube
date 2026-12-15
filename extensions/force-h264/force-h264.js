@@ -46,6 +46,11 @@
   // Override for testing (in the youtube.com frame):
   //   localStorage['raspicast-video-cap'] = '{"maxHeight":1080,"hfrMaxHeight":720}'
   let CAP = { maxHeight: 1080, hfrMaxHeight: 0 }; // hfr = frame rate above 30
+  // The home-screen background video (public/ui/backgrounds.js) is the only
+  // player on youtube-nocookie.com. It plays for hours behind a scrim and the
+  // home UI, so 720p looks the same there but costs well under half the decode
+  // and upload work of 1080p — at 1080p it held the Pi at ~45 % CPU while idle.
+  if (/(^|\.)youtube-nocookie\.com$/.test(location.hostname)) CAP.maxHeight = 720;
   try {
     const o = JSON.parse(localStorage.getItem('raspicast-video-cap') || 'null');
     if (o && typeof o === 'object') CAP = Object.assign(CAP, o);

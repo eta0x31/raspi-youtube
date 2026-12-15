@@ -9,7 +9,7 @@
 import { BackgroundController } from './backgrounds.js';
 import { buildHome } from './home.js';
 import { buildSettingsRoot } from './settings.js';
-import { PALETTES, DEFAULTS } from './settings-schema.js';
+import { PALETTES, DEFAULTS, normalizeDimAfter } from './settings-schema.js';
 import { getUpdateInfo, buildUpdatePrompt, buildProgress } from './update.js';
 
 const state = {
@@ -149,6 +149,7 @@ function handleKey(e) {
 }
 
 // ---- burn-in dimming after inactivity --------------------------------------
+// Settings › Dimming: seconds without a key press (0 = never dim).
 let dimTimer = null;
 function bumpActivity() {
   // Guard the removal: in Chromium 156 a DOMTokenList.remove() of an absent
@@ -156,7 +157,8 @@ function bumpActivity() {
   // an unconditional remove here would needlessly wake visObserver below.
   if (idleEl.classList.contains('dimmed')) idleEl.classList.remove('dimmed');
   clearTimeout(dimTimer);
-  dimTimer = setTimeout(() => idleEl.classList.add('dimmed'), 120000); // 2 min
+  const secs = normalizeDimAfter(state.settings.dimAfter);
+  dimTimer = secs > 0 ? setTimeout(() => idleEl.classList.add('dimmed'), secs * 1000) : null;
 }
 
 // ---- settings persistence --------------------------------------------------
@@ -204,6 +206,7 @@ const ctx = {
   saveSettings,
   applyAccent,
   onClockFormatChange: () => home.renderClock(),
+  onDimAfterChange: () => bumpActivity(), // re-arm the dim timer with the new delay
   // The log-tag overlay is global (it also works during playback), so the app
   // manager owns it and installs window.RaspiHome.openLogTag.
   openLogTag: () => window.RaspiHome?.openLogTag?.(),
@@ -274,10 +277,14 @@ visObserver.observe(idleEl, { attributes: true, attributeFilter: ['class'] });
 // clock format and background update on the TV without a reload.
 function applySettings(set) {
   if (!set || typeof set !== 'object') return;
+  const dimBefore = state.settings.dimAfter;
   mergeSettings(set);
   applyAccent(state.settings.accent);
   home.renderClock();
   applyBackground();
+  // a new dim delay from the web page applies now (an echo of an unchanged one
+  // must not wake a dimmed screen)
+  if (state.settings.dimAfter !== dimBefore && idleVisible) bumpActivity();
 }
 
 // Connected senders + the first-video "preparing" hand-off (driven by the manager).
@@ -304,6 +311,14 @@ window.RaspiHome = {
   isActive: () => !idleEl.classList.contains('hidden'),
   // Is a text-entry screen (on-screen keyboard) on top? Typed text goes there.
   isTyping: () => !!activeScreen().el._typeChar,
+  // Voice input into the open on-screen keyboard (appended, like typed text).
+  typeText: (text) => {
+    const el = activeScreen().el;
+    if (!el._typeChar) return false;
+    for (const ch of String(text)) el._typeChar(ch);
+    bumpActivity();
+    return true;
+  },
   handleKey,
   reset: resetToHome,
   setDevice,
@@ -340,5 +355,8 @@ async function checkForUpdate() {
 // boot
 home.fm.focusFirst(home.firstFocus);
 bumpActivity();
-loadInitial().then(() => setTimeout(checkForUpdate, 3000));
+loadInitial().then(() => {
+  bumpActivity(); // re-arm with the stored dim delay
+  setTimeout(checkForUpdate, 3000);
+});
 setInterval(checkForUpdate, 60000);

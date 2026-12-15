@@ -23,6 +23,7 @@ import BrowserPlayer from './BrowserPlayer.js';
 import ScreenShare from './ScreenShare.js';
 import KeyInjector from './KeyInjector.js';
 import Remote from './Remote.js';
+import Voice from './Voice.js';
 import RokuEcp from './RokuEcp.js';
 import AutoplayPlaylistHandler from './AutoplayPlaylistHandler.js';
 import { warmUpAutoplayResolver, setPersonalSource } from './AutoplayResolver.js';
@@ -34,6 +35,7 @@ import SettingsStore from './SettingsStore.js';
 import AccessStore from './AccessStore.js';
 import Backgrounds from './Backgrounds.js';
 import { normalizeBg } from '../public/ui/background-catalog.js';
+import { normalizePlayerMode, normalizeDimAfter, DIM_AFTER_DEFAULT } from '../public/ui/settings-schema.js';
 import { createLogger } from './logger.js';
 import SessionLog from './SessionLog.js';
 import SystemMonitor from './SystemMonitor.js';
@@ -296,9 +298,15 @@ async function main() {
   // --- home-screen data: device/network, UI settings, backgrounds ------------
   const settings = new SettingsStore(
     dataPath('.settings.json'),
-    { accent: 'coral', clock24: true },
+    { accent: 'coral', clock24: true, voiceLang: 'en', playerMode: 'embed', dimAfter: DIM_AFTER_DEFAULT },
     // bg: mode, category per mode, time per photo/video (public/ui/background-catalog.js)
-    (s) => ({ ...s, bg: normalizeBg(s.bg) })
+    // playerMode: Settings › Player, dimAfter: Settings › Dimming (public/ui/settings-schema.js)
+    (s) => ({
+      ...s,
+      bg: normalizeBg(s.bg),
+      playerMode: normalizePlayerMode(s.playerMode),
+      dimAfter: normalizeDimAfter(s.dimAfter),
+    })
   );
   // Cached Wi-Fi link detail (ssid + signal). Refreshed by the network poll
   // below, not on every request, so the home screen stays cheap. net.js owns the
@@ -315,6 +323,99 @@ async function main() {
   }));
   bridge.setSettingsStore(settings);
   bridge.setWifi(wifi);
+
+  // DIAL → YouTube TV (Settings › Player = "YouTube TV only"). The kiosk's Browse
+  // frame (leanback, the real YouTube TV app) reports its Lounge screen here. When
+  // a phone taps "RaspiCast" in its Cast menu, the DIAL launch hook
+  // (scripts/patch-ytcr.js) asks us first: we register the phone's pairing code
+  // for LEANBACK's screen, so the phone connects to the YouTube TV player directly
+  // — the way a real smart TV pairs — instead of to yt-cast-receiver's Lounge.
+  // Any failure returns false and the library pairs the phone as before.
+  let leanbackScreen = null; // { screenId, deviceId, at }
+  bridge.extend((app) => app.post('/leanback/screen', (req, res) => {
+    const { screenId, deviceId } = req.body || {};
+    if (typeof screenId !== 'string' || !/^[\w-]{16,200}$/.test(screenId)) return res.sendStatus(400);
+    const changed = leanbackScreen?.screenId !== screenId;
+    leanbackScreen = { screenId, deviceId: typeof deviceId === 'string' ? deviceId.slice(0, 100) : '', at: Date.now() };
+    if (changed) log.info(`[dial→tv] YouTube TV screen known: ${screenId.slice(0, 10)}…`);
+    res.sendStatus(204);
+  }));
+  player.__rcDialLaunch = async (pairingCode, theme) => {
+    if (settings.get().playerMode !== 'native') return false;
+    if (!leanbackScreen) {
+      log.warn('[dial→tv] phone pairing, but the YouTube TV screen is not known yet — pairing with RaspiCast\'s receiver');
+      return false;
+    }
+    const body = new URLSearchParams({
+      access_type: 'permanent',
+      app: 'lb-v4',
+      pairing_code: pairingCode,
+      screen_id: leanbackScreen.screenId,
+      screen_name: deviceName,
+      device_id: leanbackScreen.deviceId,
+    });
+    try {
+      const r = await fetch('https://www.youtube.com/api/lounge/pairing/register_pairing_code', { method: 'POST', body });
+      const text = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
+      if (r.ok) {
+        log.info(`[dial→tv] phone pairing (theme ${theme}) registered with the YouTube TV app — the phone now talks to it directly`);
+        if (!systemPrefs.get().leanbackPaired) systemPrefs.replace({ ...systemPrefs.get(), leanbackPaired: true });
+        // Give the phone a moment to bind to the YouTube TV app, then take the
+        // library's own Lounge screens offline (they'd be a second "RaspiCast").
+        setTimeout(() => applyLoungeMode('a phone paired with the YouTube TV app'), 5000);
+        return true;
+      }
+      log.warn(`[dial→tv] YouTube refused the pairing for the YouTube TV app (HTTP ${r.status} ${text}) — pairing with RaspiCast's receiver`);
+    } catch (err) {
+      log.warn(`[dial→tv] pairing request failed (${err.message}) — pairing with RaspiCast's receiver`);
+    }
+    // The library pairs the phone itself → its Lounge must be running for that.
+    await setLounge(true, 'fallback pairing with RaspiCast\'s receiver');
+    return false;
+  };
+
+  // yt-cast-receiver's Lounge (its own cast screens) vs the YouTube TV app. Once a
+  // phone has paired with the YouTube TV app (leanbackPaired, remembered across
+  // restarts) and the player mode is "YouTube TV only", the library's Lounge
+  // sessions are stopped: phones that were paired with them see them OFFLINE, so
+  // the Cast menu lists RaspiCast once (the YouTube TV app's screen) instead of
+  // twice. DIAL discovery keeps running — new phones still find "RaspiCast" and
+  // the launch hook above pairs them with the YouTube TV app. Switching back to
+  // the RaspiCast player, or a failed YouTube TV pairing, starts the Lounge again.
+  let loungeSwitching = Promise.resolve();
+  function setLounge(on, reason) {
+    const run = async () => {
+      let rxStatus;
+      try { rxStatus = receiver?.status; } catch { return; } // not created yet (boot)
+      const app = player.__rcYoutubeApp;
+      if (!app || rxStatus !== 'running') return;
+      if (on && app.state === 'stopped') {
+        log.info(`[dial→tv] RaspiCast receiver Lounge ON (${reason})`);
+        try { await app.start(); } catch (err) { log.warn(`[dial→tv] Lounge start failed: ${err?.message || err}`); }
+      } else if (!on && app.state === 'running') {
+        log.info(`[dial→tv] RaspiCast receiver Lounge OFF — phones use the YouTube TV app; DIAL discovery stays on (${reason})`);
+        try { await app.stop(); } catch (err) { log.warn(`[dial→tv] Lounge stop failed: ${err?.message || err}`); }
+        connectedSenders.clear();
+        pushSenders();
+      }
+    };
+    loungeSwitching = loungeSwitching.then(run, run);
+    return loungeSwitching;
+  }
+  function applyLoungeMode(reason) {
+    const off = settings.get().playerMode === 'native' && !!systemPrefs.get().leanbackPaired;
+    return setLounge(!off, reason);
+  }
+  settings.onChange(() => { applyLoungeMode('player setting changed'); });
+
+  // Voice input (🟢 green): USB microphone + on-device speech recognition
+  // (whisper.cpp). The language comes from Settings › Voice.
+  const voice = new Voice({
+    send: (msg) => bridge.send(msg),
+    getLang: () => settings.get().voiceLang || 'en',
+    logger: log,
+  });
+  bridge.extend((app) => voice.routes(app));
   bridge.setBackgrounds(new Backgrounds(DATA_DIR, log));
 
   // Push device/network info to the page on connect and whenever the link changes
@@ -484,14 +585,27 @@ async function main() {
   // stay up so the user can configure Wi-Fi from the TV. So a DIAL start failure
   // is non-fatal: log it and keep serving. When a link later appears the
   // NetworkManager dispatcher restarts this service and DIAL comes up for real.
-  async function startReceiver(rx) {
+  // A start can also fail while online (YouTube hands out no Lounge session at
+  // boot), so it is retried with a growing delay (30 s … 5 min) until it works
+  // or a rename swaps in a new receiver.
+  let startRetry = null;
+  async function startReceiver(rx, attempt = 0) {
+    clearTimeout(startRetry);
+    startRetry = null;
     try {
       await rx.start();
+      if (attempt > 0) log.info(`receiver (DIAL/Lounge) started on retry ${attempt}`);
+      await applyLoungeMode('receiver started');
     } catch (err) {
+      const delay = Math.min(30_000 * 2 ** attempt, 300_000);
       log.warn(
         `receiver (DIAL/Lounge) could not start — serving the local UI only; ` +
-        `it will come up once a network is connected: ${err?.message || err}`
+        `retrying in ${Math.round(delay / 1000)} s: ${err?.message || err}`
       );
+      startRetry = setTimeout(() => {
+        if (rx === receiver && rx.status === 'stopped') void startReceiver(rx, attempt + 1);
+      }, delay);
+      startRetry.unref?.();
     }
   }
 

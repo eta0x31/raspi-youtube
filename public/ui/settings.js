@@ -9,7 +9,10 @@ import { buildNetwork } from './network.js';
 import { buildKeyboard } from './keyboard.js';
 import { buildAbout } from './about.js';
 import { buildSoftware, getUpdateInfo } from './update.js';
-import { indexOfValue } from './settings-schema.js';
+import {
+  indexOfValue, VOICE_LANG_OPTIONS, PLAYER_MODE_OPTIONS, normalizePlayerMode,
+  DIM_AFTER_OPTIONS, normalizeDimAfter,
+} from './settings-schema.js';
 import { BG_MODE_OPTIONS, DURATION_OPTIONS, categoryOptions } from './background-catalog.js';
 
 // A standard settings panel: header (back button + title/subtitle), and a list.
@@ -36,6 +39,12 @@ export function buildSettingsRoot(ctx) {
     onActivate: () => ctx.push(buildBackground(ctx)) });
   const general = row({ iconName: 'clock', label: 'Clock', value: '', chevron: true,
     onActivate: () => ctx.push(buildGeneral(ctx)) });
+  const dimming = row({ iconName: 'eye', label: 'Dimming', value: '', chevron: true,
+    onActivate: () => ctx.push(buildDimming(ctx)) });
+  const voice = row({ iconName: 'mic', label: 'Voice input', value: '', chevron: true,
+    onActivate: () => ctx.push(buildVoice(ctx)) });
+  const playerRow = row({ iconName: 'youtube', label: 'Player', value: '', chevron: true,
+    onActivate: () => ctx.push(buildPlayer(ctx)) });
   const castName = row({ iconName: 'cast', label: 'Cast name', value: '', chevron: true,
     onActivate: () => ctx.push(buildRename(ctx, () => el._refresh())) });
   const software = row({ iconName: 'download', label: 'Software update', value: '', chevron: true,
@@ -44,8 +53,9 @@ export function buildSettingsRoot(ctx) {
     onActivate: () => ctx.push(buildAbout(ctx)) });
   list.append(
     sectionLabel('Connection'), wifi,
-    sectionLabel('Look & feel'), appearance, background, general,
-    sectionLabel('Device'), castName, software, about,
+    sectionLabel('Look & feel'), appearance, background, general, dimming,
+    sectionLabel('Playback'), playerRow,
+    sectionLabel('Device'), voice, castName, software, about,
   );
   el._refresh = () => {
     const d = ctx.state.device || {};
@@ -54,7 +64,11 @@ export function buildSettingsRoot(ctx) {
     appearance._setValue(ctx.PALETTES.find((p) => p.key === set.accent)?.name ?? '');
     background._setValue(labelOf(BG_MODE_OPTIONS, set.bg?.mode));
     general._setValue(set.clock24 ? '24-hour' : '12-hour');
+    const dimAfter = normalizeDimAfter(set.dimAfter);
+    dimming._setValue(dimAfter ? `After ${labelOf(DIM_AFTER_OPTIONS, dimAfter)}` : 'Never');
+    playerRow._setValue(labelOf(PLAYER_MODE_OPTIONS, normalizePlayerMode(set.playerMode)));
     castName._setValue(d.name || 'RaspiCast');
+    voiceStatus().then((v) => voice._setValue(!v ? '' : !v.mic ? 'No microphone' : labelOf(VOICE_LANG_OPTIONS, set.voiceLang || 'en')));
     getUpdateInfo(false)
       .then((u) => software._setValue(u.available ? `${u.latest.version} available` : u.current))
       .catch(() => {});
@@ -167,6 +181,52 @@ function buildCategoryPicker(ctx, mode) {
   return { el, fm };
 }
 
+// ---- Voice input (🟢 green): language + microphone / recognizer status -------
+const voiceStatus = () => fetch('/api/voice').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+function buildVoice(ctx) {
+  const { el, list, fm } = makePanel('Voice input', 'Press 🟢 green on the remote and speak', ctx.pop);
+  const lang = stepper({
+    iconName: 'globe',
+    label: 'Language',
+    options: VOICE_LANG_OPTIONS,
+    index: indexOfValue(VOICE_LANG_OPTIONS, ctx.state.settings.voiceLang || 'en', 0),
+    onChange: (value) => ctx.saveSettings({ voiceLang: value }),
+  });
+  const mic = row({ iconName: 'mic', label: 'Microphone', value: '…' });
+  const engine = row({ iconName: 'sliders', label: 'Speech recognition', value: '…' });
+  list.append(lang, sectionLabel('Status'), mic, engine,
+    elx('p', 'phint t-caption',
+      'Recognition runs on the device; no audio leaves RaspiCast. In YouTube the text becomes a search, in a text field it is typed.'));
+  el._refresh = () => voiceStatus().then((v) => {
+    mic._setValue(v?.mic || 'Not connected');
+    engine._setValue(!v ? 'Unavailable' : v.engine ? `Whisper (${v.model})` : 'Not installed');
+  });
+  el._refresh();
+  return { el, fm };
+}
+
+// ---- Player: RaspiCast player + fallback, or the YouTube TV player only -------
+function buildPlayer(ctx) {
+  const { el, list, fm } = makePanel('Player', 'Which player plays YouTube videos', ctx.pop);
+  const mode = stepper({
+    iconName: 'youtube',
+    label: 'Player',
+    options: PLAYER_MODE_OPTIONS,
+    index: indexOfValue(PLAYER_MODE_OPTIONS, normalizePlayerMode(ctx.state.settings.playerMode), 0),
+    onChange: (value) => ctx.saveSettings({ playerMode: value }),
+  });
+  list.append(mode,
+    elx('p', 'phint t-caption',
+      'RaspiCast + fallback: videos play in the RaspiCast player (SponsorBlock, own controls); '
+      + 'videos with embedding disabled play in the YouTube TV player.'),
+    elx('p', 'phint t-caption',
+      'YouTube TV only: every video plays in the YouTube TV player, with its own controls. '
+      + 'A phone that casts to RaspiCast then controls the YouTube TV player directly. '
+      + 'Applies from the next video.'));
+  return { el, fm };
+}
+
 // ---- General: clock format -------------------------------------------------
 function buildGeneral(ctx) {
   const { el, list, fm } = makePanel('Clock', 'How the time is shown on the home screen', ctx.pop);
@@ -181,6 +241,26 @@ function buildGeneral(ctx) {
       },
     })
   );
+  return { el, fm };
+}
+
+// ---- Dimming: how long the home screen waits before it dims -----------------
+function buildDimming(ctx) {
+  const { el, list, fm } = makePanel('Dimming', 'Protects the TV from burn-in', ctx.pop);
+  list.append(
+    stepper({
+      iconName: 'timer',
+      label: 'Dim after',
+      options: DIM_AFTER_OPTIONS,
+      index: indexOfValue(DIM_AFTER_OPTIONS, normalizeDimAfter(ctx.state.settings.dimAfter), 0),
+      onChange: (value) => {
+        ctx.saveSettings({ dimAfter: value });
+        ctx.onDimAfterChange?.();
+      },
+    }),
+    elx('p', 'phint t-caption',
+      'Without a key press on the remote, the clock, tiles and QR card fade after this time. '
+      + 'The background keeps playing. Any key brings them back.'));
   return { el, fm };
 }
 

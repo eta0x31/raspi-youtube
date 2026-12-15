@@ -20,6 +20,7 @@ import { createScreenshareApp } from './screenshare.js';
 import { createTvBrowseApp } from './tvbrowse.js';
 import { buildNotch } from './notch.js';
 import { createLogTag } from '../ui/logtag.js';
+import { createVoice } from '../ui/voice.js';
 
 const idleEl = document.getElementById('idle');
 
@@ -94,7 +95,28 @@ const ctx = {
   nativeHide: () => tvbrowse.hideNative(),
   nativeStop: () => tvbrowse.stopNative(),
   onNative: (msg) => youtube.onNative(msg),
+  // Settings › Player = native: leanback plays a video it opened itself — a tile
+  // picked in Browse, or a cast from a phone linked with "Link with TV code"
+  // (leanback's own Lounge session, NOT yt-cast-receiver). Bring Browse to the
+  // front; if it was brought up for this, go home again when the video closes.
+  onLeanbackPlay: (videoId) => {
+    uiLog(`[browse] YouTube TV plays ${videoId} itself (native mode${current === 'tvbrowse' ? '' : ', started from a phone'})`);
+    if (current === 'tvbrowse') return;
+    foreground('tvbrowse', 'resume', { keepPage: true });
+    leanbackBroughtUp = true;
+  },
+  onLeanbackEnd: (videoId) => {
+    uiLog(`[browse] YouTube TV closed ${videoId || 'its video'}`);
+    if (!leanbackBroughtUp) return;
+    leanbackBroughtUp = false;
+    if (current === 'tvbrowse') foreground('home');
+  },
 };
+// Browse was brought to the front by leanback's own playback (see onLeanbackPlay).
+let leanbackBroughtUp = false;
+function uiLog(msg) {
+  fetch('/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg }) }).catch(() => {});
+}
 const youtube = createYoutubeApp(ctx);
 const screenshare = createScreenshareApp(ctx);
 const tvbrowse = createTvBrowseApp(ctx);
@@ -106,6 +128,16 @@ registerApp(tvbrowse);
 // visible by default in the DOM; without this, YouTube's #player/#pico sit behind
 // the home overlay and would re-appear the moment the overlay hides.
 for (const app of apps.values()) app.suspend();
+
+// Settings › Player ('embed' = RaspiCast player + native fallback, 'native' = the
+// YouTube TV player only). Read once at boot, then live via the `settings` event.
+function applyPlayerMode(set) {
+  if (!set || typeof set !== 'object' || !('playerMode' in set)) return;
+  const mode = set.playerMode === 'native' ? 'native' : 'embed';
+  youtube.setPlayerMode(mode);
+  tvbrowse.setPlayerMode(mode);
+}
+fetch('/settings').then((r) => (r.ok ? r.json() : null)).then(applyPlayerMode).catch(() => {});
 
 // Start leanback in the background right away so its Lounge session is online
 // for phones linked via TV code (after a short delay, so the home screen and the
@@ -155,9 +187,11 @@ function revealPreparedCast() {
 }
 
 // opts.fromPlayer: returning to Browse after a video it picked — keep Browse on the
-// page the video came from. Any other switch INTO Browse opens it on Home.
+// page the video came from. opts.keepPage: the same for a voice search, which
+// navigates Browse itself. Any other switch INTO Browse opens it on Home.
 function foreground(id, mode = 'resume', opts = {}) {
   if (preparing) clearPreparing(); // any real switch ends the preparing hand-off
+  if (id !== 'tvbrowse') leanbackBroughtUp = false; // the user went elsewhere
   notch.close();
 
   // Hide EVERY app that isn't the target. Not just the one that was foreground:
@@ -177,7 +211,7 @@ function foreground(id, mode = 'resume', opts = {}) {
   const app = apps.get(id);
   if (!app) return;
   showHomeShell(false);
-  const launch = { home: id === 'tvbrowse' && !opts.fromPlayer };
+  const launch = { home: id === 'tvbrowse' && !opts.fromPlayer && !opts.keepPage };
   if (mode === 'show') app.show(launch);
   else app.resume(launch);
   current = id;
@@ -197,9 +231,10 @@ const notch = buildNotch({
 // Colored buttons may arrive as the UI-Events key names (ColorF0Red…), as letters
 // remapped by ir-keytable on the Pi (r/g/b/y), or spelled out. We accept all.
 // 🟡 yellow = log tag (mark "the bug happened now" in the logs, see ui/logtag.js).
-// 🟢 green is still free. App switching is universal via the top notch (UP).
+// 🟢 green = voice input (ui/voice.js). App switching is universal via the top notch (UP).
 const COLORS = {
   red: new Set(['ColorF0Red', 'Red', 'r', 'R']),
+  green: new Set(['ColorF1Green', 'Green', 'g', 'G']),
   blue: new Set(['ColorF3Blue', 'Blue', 'b', 'B']),
   yellow: new Set(['ColorF2Yellow', 'Yellow', 'y', 'Y']),
 };
@@ -242,8 +277,44 @@ function openLogTag() {
 }
 if (window.RaspiHome) window.RaspiHome.openLogTag = openLogTag;
 
-// 🔵 blue = Screen share · 🔴 red = YouTube · 🟡 yellow = log tag. Returns true if handled.
+// --- voice input (🟢) ----------------------------------------------------------
+// The receiver records and recognises (src/Voice.js); the overlay shows it. The
+// text goes where the user is: into the TV keyboard if one is open, into YouTube
+// TV's search if Browse is in front — and from anywhere else it opens Browse and
+// searches YouTube for it.
+let pausedForVoice = false; // the YouTube player was paused for the recording
+const voice = createVoice({
+  onOpen: () => {
+    if (current === 'tvbrowse' || tvbrowse.isNative()) tvbrowse.releaseFocus();
+    notch.close();
+    if (current === 'youtube') pausedForVoice = youtube.pauseForVoice();
+  },
+  onClose: ({ hadResult } = {}) => {
+    // Cancelled / nothing recognised: carry on with the video. A result switches
+    // to YouTube search (which keeps the player paused) instead.
+    if (pausedForVoice && !hadResult && current === 'youtube') youtube.resumeAfterVoice();
+    pausedForVoice = false;
+    if (logTag.isOpen() || notch.isOpen()) return;
+    if (current === 'tvbrowse') tvbrowse.resume();
+    else if (tvbrowse.isNative()) tvbrowse.showNative();
+  },
+  onResult: (text) => deliverVoiceText(text),
+});
+// Voice key presses go to the session log (diagnosing "green does nothing").
+function voiceLog(msg) {
+  fetch('/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: `[voice-ui] ${msg}` }) }).catch(() => {});
+}
+function deliverVoiceText(text) {
+  if (!text) return;
+  if (current === 'home' && window.RaspiHome?.isTyping?.()) { window.RaspiHome.typeText(text); return; }
+  if (current !== 'tvbrowse') foreground('tvbrowse', 'resume', { keepPage: true });
+  tvbrowse.search(text);
+}
+
+// 🔵 blue = Screen share · 🔴 red = YouTube · 🟡 yellow = log tag · 🟢 green = voice.
+// Returns true if handled.
 function handleColor(color) {
+  if (color === 'green') { voiceLog(`green pressed (overlay ${voice.state()}, app ${current})`); voice.start(); return true; }
   if (color === 'yellow') { openLogTag(); return true; }
   if (color === 'blue') { foreground('screenshare'); return true; }
   if (color === 'red') { foreground('youtube'); return true; }
@@ -255,8 +326,9 @@ window.addEventListener(
   (e) => {
     const consume = () => { e.preventDefault(); e.stopImmediatePropagation(); };
 
-    // 0) The log-tag overlay is modal while open.
+    // 0) The log-tag and voice overlays are modal while open.
     if (logTag.isOpen()) { logTag.handleKey(e); consume(); return; }
+    if (voice.isOpen()) { voiceLog(`key ${e.key} → overlay ${voice.state()}`); voice.handleKey(e); consume(); return; }
 
     // 1) The notch, while open, owns the remote.
     if (notch.isOpen()) {
@@ -268,7 +340,8 @@ window.addEventListener(
       return;
     }
 
-    // 2) Quick shortcuts: 🔵 blue = Screen share · 🔴 red = YouTube · 🟡 yellow = log tag.
+    // 2) Quick shortcuts: 🔵 blue = Screen share · 🔴 red = YouTube · 🟡 yellow = log tag
+    //    · 🟢 green = voice.
     // Letters r/b are colour keys only from a real remote/keyboard (code "KeyR");
     // text typed from the phone remote arrives with an empty code — see KeyInjector.
     const typedText = e.key.length === 1 && !e.code;
@@ -334,6 +407,11 @@ function route(msg) {
       else if (msg.action === 'launch' && apps.has(msg.app)) foreground(msg.app);
       else if (msg.action === 'text' && current === 'tvbrowse') tvbrowse.typeText(String(msg.text || ''));
       else if (msg.action === 'backspace' && current === 'tvbrowse') tvbrowse.backspace();
+      else if (msg.action === 'voice') { if (voice.isOpen()) fetch('/api/voice/stop', { method: 'POST' }).catch(() => {}); else voice.start(); }
+      return;
+    case 'voice':
+      // Voice input states from the receiver (src/Voice.js) → the overlay.
+      voice.dispatch(msg);
       return;
     case 'recsRequest':
       // The receiver wants personalised recommendations for a video (autoplay +
@@ -348,6 +426,7 @@ function route(msg) {
     case 'settings':
       // Settings changed (e.g. from the mobile page) — apply on the TV live.
       window.RaspiHome?.applySettings?.(msg.settings || {});
+      applyPlayerMode(msg.settings);
       return;
     case 'load':
       // A new cast from the phone. Always hand the video to the YouTube app so it
@@ -402,4 +481,4 @@ function route(msg) {
 connect();
 
 // expose for debugging / self-verification via CDP
-window.__apps = { foreground, current: () => current, notch, youtube, screenshare, tvbrowse };
+window.__apps = { foreground, current: () => current, notch, youtube, screenshare, tvbrowse, voice };

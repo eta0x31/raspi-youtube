@@ -33,7 +33,8 @@ export const KEYS = {
 };
 
 // Buttons handled by the app manager (public/apps/manager.js, msg type 'remote').
-export const ACTIONS = new Set(['home', 'apps']);
+// 'voice' starts voice input on the TV (or finishes it while listening).
+export const ACTIONS = new Set(['home', 'apps', 'voice']);
 
 // Apps a remote can launch directly (manager app ids).
 export const APPS = [

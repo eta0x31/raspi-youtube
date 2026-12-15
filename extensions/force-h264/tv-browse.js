@@ -18,6 +18,13 @@
 //     YouTube client and plays them. On request ('nativePlay') leanback plays the
 //     video itself; we report its <video> state back and take pause/seek/volume/stop
 //     commands, so to the receiver (and the phone) it looks like a normal session.
+//  9. NATIVE-ONLY MODE (Settings › Player, sent as 'config'): leanback is the
+//     player for everything. Besides (8), a video leanback opens ITSELF — a tile
+//     picked in Browse, or a cast from a phone linked with "Link with TV code"
+//     (leanback's own Lounge session) — plays right here instead of being handed
+//     to RaspiCast. We only report 'ownPlay' / 'ownEnd' so the page can bring this
+//     frame to the front and take it away again; leanback (and its Lounge session
+//     with the phone) does everything else.
 //
 // MAIN world + document_start (see manifest), and only when embedded: opening
 // youtube.com/tv as a top-level page is left untouched.
@@ -38,9 +45,154 @@
     try { window.parent.postMessage({ source: 'raspicast-tv', ...msg }, '*'); } catch {}
   };
 
-  // (2) No playback in the browse UI — except a native-fallback video (8).
+  // (2) No playback in the browse UI — except a native-fallback video (8) and,
+  // in native-only mode, leanback's own watch page (9).
   // `native` = { videoId, allowPlay, want:{vol,muted}, seenWatch, ended, stopping }
   let native = null;
+  let mode = 'embed'; // Settings › Player ('embed' | 'native'), from the page (9)
+  let ownId = null; // (9) the video leanback is playing on its own
+  let ownIgnore = null; // (9) a watch page left over from a stopped (8) session
+  let lastBlocked = 0; // when play() was last refused
+  const mutedByUs = new WeakSet(); // media elements we muted while refusing play()
+  const ownWatchOpen = () => {
+    if (mode !== 'native' || native) return false;
+    const id = watchId();
+    return !!id && id !== ownIgnore;
+  };
+  // (12) Startup / buffering probe for videos leanback plays itself (8, 9).
+  // "The first video takes ~40 s to start" can't be seen from the receiver: it
+  // only knows the watch page opened. While a probe runs we log, relative to the
+  // remote's OK press (or the watch page opening): every play() call and whether
+  // we refused it, the <video> media events, the network timing of the player /
+  // googlevideo requests, and a summary once playback really runs. After that,
+  // every stall is logged with its duration (like the RaspiCast player does).
+  const PROBE_MAX_MS = 90 * 1000; // give up on the startup phase after this
+  const SLOW_REQ_MS = 1500; // requests slower than this are logged individually
+  let probe = null; // { videoId, kind, t0, okAgo, started, waitingSince, plays, blocked, reqs, ... }
+  let lastOkTs = 0; // the remote's last OK/Enter (the user's actual "open" press)
+  window.addEventListener('keydown', (e) => {
+    if (e.isTrusted && (e.key === 'Enter' || e.key === 'NumpadEnter' || e.keyCode === 13)) lastOkTs = Date.now();
+  }, true);
+  const probeLog = (msg) => post({ type: 'log', msg: `[startup] ${msg}` });
+  const probeT = () => (probe ? `+${Date.now() - probe.t0}ms` : '');
+  const vState = (v) => {
+    if (!v) return 'no <video>';
+    let buf = 0;
+    try { if (v.buffered.length) buf = v.buffered.end(v.buffered.length - 1) - v.currentTime; } catch {}
+    return `t=${v.currentTime.toFixed(1)}s rs=${v.readyState} ns=${v.networkState}`
+      + ` buf=${buf.toFixed(1)}s${v.paused ? ' paused' : ''}${v.muted ? ' muted' : ''}`;
+  };
+  const shortUrl = (u) => {
+    try {
+      const x = new URL(u);
+      if (/googlevideo\.com$/.test(x.hostname)) {
+        const p = x.searchParams;
+        return `${x.hostname.split('.')[0]} itag=${p.get('itag') || '?'} ${p.get('range') || p.get('rn') || ''}`.trim();
+      }
+      return x.hostname + x.pathname;
+    } catch { return String(u).slice(0, 80); }
+  };
+  const isPlaybackReq = (u) => /googlevideo\.com\/|\/youtubei\/v1\/player|\/api\/stats\/|\/get_drm_license|\/youtubei\/v1\/next/.test(u);
+  let reqObserver = null;
+  try {
+    reqObserver = new PerformanceObserver((list) => {
+      if (!probe || probe.startupDone) return;
+      for (const e of list.getEntries()) {
+        if (!isPlaybackReq(e.name) || e.startTime + performance.timeOrigin < probe.t0) continue;
+        const r = probe.reqs;
+        r.n++;
+        r.bytes += e.transferSize || 0;
+        if (!r.first) r.first = Math.round(e.startTime + performance.timeOrigin - probe.t0);
+        if (/googlevideo/.test(e.name) && !r.firstMedia) {
+          r.firstMedia = Math.round(e.responseEnd + performance.timeOrigin - probe.t0);
+        }
+        if (e.duration > r.maxMs) { r.maxMs = Math.round(e.duration); r.maxName = shortUrl(e.name); }
+        if (e.duration >= SLOW_REQ_MS || /\/player/.test(e.name)) {
+          const at = Math.round(e.startTime + performance.timeOrigin - probe.t0);
+          probeLog(`${probe.videoId} req ${shortUrl(e.name)} start +${at}ms took ${Math.round(e.duration)}ms`
+            + `${e.responseStatus ? ` (${e.responseStatus})` : ''}`);
+        }
+      }
+    });
+    reqObserver.observe({ type: 'resource', buffered: false });
+  } catch {}
+
+  function probeStart(videoId, kind) {
+    probeEnd('superseded');
+    const now = Date.now();
+    const okAgo = lastOkTs && now - lastOkTs < 5000 ? now - lastOkTs : null;
+    probe = {
+      videoId, kind, t0: okAgo != null ? lastOkTs : now, started: false, startupDone: false,
+      waitingSince: 0, stalls: 0, stallMs: 0, plays: 0, blocked: 0, firstPlay: null,
+      reqs: { n: 0, bytes: 0, first: null, firstMedia: null, maxMs: 0, maxName: '' },
+      timer: null, lastTick: 0,
+    };
+    probeLog(`${videoId} watch page open (${kind}) ${okAgo != null ? `${okAgo}ms after OK` : 'no OK press seen'}`
+      + `${lastBlocked && now - lastBlocked < 5000 ? ` · play() refused ${now - lastBlocked}ms before` : ''}`
+      + ` · ${vState(videoEl())} · online=${navigator.onLine}`
+      + `${navigator.connection ? ` downlink≈${navigator.connection.downlink}Mbit rtt≈${navigator.connection.rtt}ms` : ''}`);
+    const p = probe;
+    p.timer = setInterval(() => {
+      if (probe !== p) { clearInterval(p.timer); return; }
+      const age = Date.now() - p.t0;
+      if (!p.startupDone && age > PROBE_MAX_MS) {
+        probeLog(`${p.videoId} NOT playing after ${Math.round(age / 1000)}s · ${vState(videoEl())} · ${reqSummary(p)}`);
+        p.startupDone = true;
+      }
+      // While starting up (or stalled), a heartbeat every 5 s shows where it hangs.
+      if ((!p.startupDone || p.waitingSince) && Date.now() - p.lastTick >= 5000) {
+        p.lastTick = Date.now();
+        probeLog(`${p.videoId} ${probeT()} still ${p.started ? 'buffering' : 'starting'} · ${vState(videoEl())}`);
+      }
+    }, 1000);
+  }
+  function reqSummary(p) {
+    const r = p.reqs;
+    return `${r.n} playback req, ${Math.round(r.bytes / 1024)} KB, first req +${r.first ?? '-'}ms,`
+      + ` first media done +${r.firstMedia ?? '-'}ms, slowest ${r.maxMs}ms (${r.maxName || '-'})`;
+  }
+  function probeEnd(why) {
+    const p = probe;
+    if (!p) return;
+    clearInterval(p.timer);
+    probe = null;
+    if (!p.started) probeLog(`${p.videoId} ended before playing (${why}) after ${Date.now() - p.t0}ms · ${reqSummary(p)}`);
+    else if (p.stalls) probeLog(`${p.videoId} session end (${why}): ${p.stalls} stall(s), ${Math.round(p.stallMs / 1000)}s total`);
+  }
+  // Media events don't bubble, but a capturing listener on the document sees them.
+  for (const type of ['loadstart', 'emptied', 'loadedmetadata', 'loadeddata', 'canplay', 'play',
+    'playing', 'waiting', 'stalled', 'pause', 'seeking', 'error', 'abort', 'ended']) {
+    document.addEventListener(type, (e) => {
+      const p = probe;
+      const v = e.target;
+      if (!p || !(v instanceof HTMLMediaElement) || v !== videoEl()) return;
+      const now = Date.now();
+      if (type === 'playing' && !p.started) {
+        p.started = true;
+        p.startupDone = true;
+        probeLog(`${p.videoId} PLAYING ${probeT()} (first play() +${p.firstPlay ?? '-'}ms,`
+          + ` ${p.plays} play() call(s), ${p.blocked} refused) · ${vState(v)} · ${reqSummary(p)}`);
+        return;
+      }
+      if (p.started) { // after startup: only stalls
+        if (type === 'waiting' && !p.waitingSince) {
+          p.waitingSince = now;
+          probeLog(`${p.videoId} buffering start · ${vState(v)}`);
+        } else if ((type === 'playing' || type === 'pause' || type === 'seeking') && p.waitingSince) {
+          const ms = now - p.waitingSince;
+          p.waitingSince = 0;
+          if (type !== 'seeking') { p.stalls++; p.stallMs += ms; }
+          probeLog(`${p.videoId} buffering end after ${ms}ms (${type}) · ${vState(v)}`);
+        } else if (type === 'error') {
+          probeLog(`${p.videoId} media error ${v.error?.code ?? '?'} ${v.error?.message || ''}`);
+        }
+        return;
+      }
+      if (type === 'emptied' && !v.src && !v.currentSrc) return; // leanback resetting its shared <video>
+      probeLog(`${p.videoId} ${probeT()} ${type}${type === 'error' ? ` ${v.error?.code ?? '?'} ${v.error?.message || ''}` : ''} · ${vState(v)}`);
+    }, true);
+  }
+
   const realPlay = HTMLMediaElement.prototype.play;
   const applyVolume = (v) => {
     if (!native) return;
@@ -50,11 +202,26 @@
     } catch {}
   };
   HTMLMediaElement.prototype.play = function play(...args) {
+    if (probe && !probe.started) { // (12)
+      probe.plays++;
+      if (probe.firstPlay == null) probe.firstPlay = Date.now() - probe.t0;
+      const allowed = (native && native.allowPlay) || ownWatchOpen();
+      if (!allowed) probe.blocked++;
+      probeLog(`${probe.videoId} ${probeT()} play() ${allowed ? 'allowed' : 'REFUSED'} · ${vState(this)}`);
+    }
     if (native && native.allowPlay) {
       applyVolume(this); // the blocked previews left the shared <video> muted
       return realPlay.apply(this, args);
     }
-    try { this.muted = true; this.pause(); } catch {}
+    if (ownWatchOpen()) { // (9) leanback's own watch page: play, with sound
+      if (mutedByUs.has(this)) { mutedByUs.delete(this); try { this.muted = false; } catch {} }
+      return realPlay.apply(this, args);
+    }
+    try {
+      if (!this.muted) { this.muted = true; mutedByUs.add(this); }
+      this.pause();
+    } catch {}
+    lastBlocked = Date.now();
     return Promise.resolve();
   };
 
@@ -78,6 +245,7 @@
   let lastPickTs = 0;
   function checkRoute() {
     if (native) { checkNativeRoute(); return; } // leanback is playing for us (8)
+    if (mode === 'native') { checkOwnRoute(); return; } // leanback plays it itself (9)
     const m = location.hash.match(/^#\/watch\?(.*)$/);
     if (!m) return;
     const p = new URLSearchParams(m[1]);
@@ -97,7 +265,45 @@
   // screen is an overlay closed by its BACK key handler), but it does accept a
   // synthetic Escape on the focused element. Wait for the overlay to take focus
   // first — pressing back before it opens would leave the browse screen instead.
+  // (9) Native-only mode: leanback opened a watch page by itself (Browse pick or
+  // a "Link with TV code" cast) → it plays here; the page brings the frame up.
+  function checkOwnRoute() {
+    const id = watchId();
+    if (!id) {
+      ownIgnore = null;
+      if (ownId) {
+        const was = ownId;
+        ownId = null;
+        try { videoEl()?.pause(); } catch {}
+        probeEnd('watch page closed');
+        post({ type: 'ownEnd', videoId: was });
+      }
+      return;
+    }
+    if (id === ownIgnore || id === ownId) return;
+    ownId = id;
+    probeStart(id, 'native mode');
+    post({ type: 'ownPlay', videoId: id });
+    // leanback may call play() a moment before it routes to #/watch — that call
+    // was refused (paused + muted). Start it once the watch page is ours.
+    setTimeout(() => {
+      const v = videoEl();
+      if (ownId !== id || !v || !v.paused || v.ended || Date.now() - lastBlocked > 3000) {
+        if (probe?.videoId === id && !probe.started) {
+          probeLog(`${id} ${probeT()} no restart needed (last refused play() ${lastBlocked ? `${Date.now() - lastBlocked}ms ago` : 'never'}) · ${vState(v)}`);
+        }
+        return;
+      }
+      if (mutedByUs.has(v)) { mutedByUs.delete(v); try { v.muted = false; } catch {} }
+      if (probe?.videoId === id) probeLog(`${id} ${probeT()} restarting the play() refused ${Date.now() - lastBlocked}ms ago · ${vState(v)}`);
+      realPlay.call(v).catch((err) => { if (probe?.videoId === id) probeLog(`${id} restart play() failed: ${err?.message || err}`); });
+    }, 500);
+  }
+
+  // A newer native video supersedes any pending "leave the watch page" (8).
+  let leaveGen = 0;
   function leaveWatchPage() {
+    const gen = leaveGen;
     const watchFocused = () => !!document.querySelector('ytlr-watch-page.zylon-focus');
     const pressBack = () => {
       const t = document.activeElement || document.body;
@@ -110,6 +316,7 @@
     };
     const start = Date.now();
     const iv = setInterval(() => {
+      if (gen !== leaveGen) { clearInterval(iv); return; }
       if (watchFocused()) {
         clearInterval(iv);
         pressBack();
@@ -182,7 +389,10 @@
   const YTS = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
   async function nativePlay({ videoId, position, volume, muted }) {
+    leaveGen++;
     if (native) nativeStop(true);
+    if (ownId) { probeEnd('RaspiCast takes over'); post({ type: 'ownEnd', videoId: ownId }); ownId = null; } // (9) RaspiCast takes over
+    probeStart(videoId, 'native fallback');
     native = {
       videoId, allowPlay: true, want: { vol: volume ?? 100, muted: !!muted },
       seenWatch: false, ended: false, stopping: false, started: false,
@@ -232,6 +442,10 @@
     if (!n) return;
     n.stopping = true;
     native = null;
+    if (probe?.videoId === n.videoId) probeEnd(quiet ? 'replaced' : 'stopped');
+    // The watch page still shows this session's video until BACK closes it —
+    // in native-only mode (9) that must not count as leanback playing on its own.
+    ownIgnore = watchId() || n.videoId;
     try { const p = ytPlayer(); p ? p.pauseVideo() : videoEl()?.pause(); } catch {}
     try { videoEl()?.pause(); } catch {}
     if (quiet) return;
@@ -291,7 +505,10 @@
   // Report ~2x/s; end of video → stop leanback from playing its own up-next.
   setInterval(() => {
     const n = native;
-    if (!n) return;
+    if (!n) {
+      if (mode === 'native') checkOwnRoute(); // (9) also catches a missed route change
+      return;
+    }
     checkNativeRoute();
     if (native !== n) return;
     const v = videoEl();
@@ -306,6 +523,7 @@
   //  - 'shown': the Browse app is visible again. If the watch overlay only opened
   //    while we were hidden (the player took over), close it now.
   //  - 'text' / 'backspace': typing from the phone remote (see (6)).
+  //  - 'search': voice input, replaces the query (see (6)).
   window.addEventListener('message', (ev) => {
     if (ev.source !== window.parent || ev.data?.source !== 'raspicast') return;
     const { type } = ev.data;
@@ -315,14 +533,25 @@
       nativeCtl(ev.data);
     } else if (type === 'nativeStop') {
       nativeStop();
+    } else if (type === 'config') {
+      mode = ev.data.playerMode === 'native' ? 'native' : 'embed';
+      if (mode !== 'native') ownId = null;
+      const a = String(ev.data.accent || '').trim();
+      if (/^#[0-9a-f]{3,8}$/i.test(a)) accent = a;
+      reportScreen();
+    } else if (type === 'ownPause') {
+      // (9) Browse went to the background while leanback plays its own video.
+      if (ownId) { try { const p = ytPlayer(); p ? p.pauseVideo() : videoEl()?.pause(); } catch {} }
     } else if (type === 'shown') {
-      if (native) return; // the watch page is a native-fallback video — keep it
+      if (native || ownId) return; // the watch page is a video we play — keep it
       if (document.querySelector('ytlr-watch-page.zylon-focus')) leaveWatchPage();
       dismissAccountSelector().then(() => { if (ev.data.home) goHome(); });
     } else if (type === 'text' && typeof ev.data.text === 'string') {
       enqueueTyping(() => typeText(ev.data.text));
     } else if (type === 'backspace') {
       enqueueTyping(backspace);
+    } else if (type === 'search' && typeof ev.data.text === 'string') {
+      enqueueTyping(() => search(ev.data.text));
     } else if (type === 'recs' && /^[\w-]{11}$/.test(ev.data.videoId || '')) {
       const { reqId, videoId } = ev.data;
       fetchRecs(videoId)
@@ -351,6 +580,17 @@
     if (expMs && expMs < Date.now() + 30000) return null;
     return t.accessToken;
   }
+  // (10) Leanback's Lounge screen, for DIAL pairing in native mode: the receiver
+  // registers a phone's DIAL pairing code for this screen (src/receiver.js), so
+  // "RaspiCast" in the phone's Cast menu connects to leanback directly. Leanback
+  // creates the screen a few seconds after start → report on 'config' and every
+  // minute (the receiver ignores repeats). Only ids, never the lounge token.
+  function reportScreen() {
+    const scr = lsJson('yt_mdx_screen');
+    if (!scr?.screenId) return;
+    post({ type: 'screen', screenId: scr.screenId, deviceId: lsJson('mdx-device-id') || '' });
+  }
+  setInterval(reportScreen, 60 * 1000);
   const text = (t) => t?.simpleText ?? (t?.runs || []).map((r) => r.text).join('') ?? '';
   const parseDur = (s) => {
     const p = String(s || '').split(':').map(Number);
@@ -523,6 +763,13 @@
     await setQuery(currentQuery() + text);
   }
 
+  // Voice input: the recognised text REPLACES the query (a new search).
+  async function search(text) {
+    const q = text.trim().slice(0, 200);
+    if (!q || !(await ensureKeyboard())) return;
+    await setQuery(q);
+  }
+
   async function backspace() {
     // Only edits the search text; outside the search page it does nothing
     // (never BACK — that's what the Back button is for).
@@ -541,6 +788,95 @@
       return r;
     };
   }
+
+  // (11) SponsorBlock for videos leanback plays (8, 9) — the same behaviour as the
+  // RaspiCast player (public/player/sponsorblock.js): inside a sponsor / self-promo
+  // / reminder segment a "Skip …" prompt appears, the remote's OK skips it, never
+  // automatic. Registered BEFORE (3b), so the OK that skips never reaches leanback
+  // (no pause) and its orphaned keyup is swallowed by (3b) as well.
+  const SB_CATS = ['sponsor', 'selfpromo', 'interaction'];
+  const SB_LABELS = { sponsor: 'Sponsor', selfpromo: 'Self-promotion', interaction: 'Reminder' };
+  const SB_OK = new Set(['Enter', 'NumpadEnter', 'Select', 'Accept']);
+  let accent = '#fb5a3a'; // the RaspiCast accent colour, sent with 'config'
+  const sb = { videoId: null, segments: [], active: null, cooldownUntil: 0, el: null };
+  const sbLog = (msg) => post({ type: 'log', msg: `[sponsorblock] ${msg} (YouTube TV)` });
+  function sbPrompt() {
+    if (sb.el?.isConnected) return sb.el;
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;right:96px;bottom:192px;z-index:2147483647;display:none;'
+      + 'align-items:center;gap:14px;padding:16px 24px;border-radius:14px;pointer-events:none;'
+      + 'background:rgba(11,11,12,.92);color:#f5f5f4;font:700 22px/1.2 Roboto,Arial,sans-serif';
+    const label = document.createElement('span');
+    const arrow = document.createElement('span');
+    arrow.textContent = '▶▶';
+    arrow.style.cssText = 'font-size:20px;letter-spacing:-3px';
+    const hint = document.createElement('span');
+    hint.textContent = 'OK';
+    hint.style.cssText = 'margin-left:4px;padding:4px 10px;border-radius:8px;color:#0b0b0c;font-size:16px';
+    el.append(label, arrow, hint);
+    Object.assign(el, { _label: label, _arrow: arrow, _hint: hint });
+    (document.body || document.documentElement).appendChild(el);
+    sb.el = el;
+    return el;
+  }
+  function sbShow(seg) {
+    const el = sbPrompt();
+    el.style.boxShadow = `0 0 0 4px ${accent}, 0 8px 30px rgba(0,0,0,.55)`;
+    el._arrow.style.color = accent;
+    el._hint.style.background = accent;
+    el._label.textContent = `Skip ${SB_LABELS[seg.category] || 'segment'}`;
+    el.style.display = 'flex';
+  }
+  function sbHide() { if (sb.el) sb.el.style.display = 'none'; }
+  async function sbLoad(videoId) {
+    sb.videoId = videoId; sb.segments = []; sb.active = null;
+    sbHide();
+    if (!videoId) return;
+    try {
+      const cats = encodeURIComponent(JSON.stringify(SB_CATS));
+      const r = await fetch(`https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${cats}`);
+      if (sb.videoId !== videoId) return;
+      if (!r.ok) { sbLog(`none for ${videoId} (${r.status})`); return; }
+      const data = await r.json();
+      if (sb.videoId !== videoId) return;
+      sb.segments = data
+        .map((s) => ({ start: s.segment[0], end: s.segment[1], category: s.category }))
+        .filter((s) => s.end > s.start)
+        .sort((a, b) => a.start - b.start);
+      sbLog(`${sb.segments.length} segment(s) for ${videoId}`);
+    } catch (err) {
+      sbLog(`fetch failed for ${videoId}: ${err?.message || err}`);
+    }
+  }
+  setInterval(() => {
+    // The video leanback plays for us: a RaspiCast session (8) or its own (9).
+    const ours = native && !native.ended ? native.videoId : ownId;
+    const id = ours && watchId() === ours ? ours : null;
+    if (id !== sb.videoId) sbLoad(id);
+    const v = videoEl();
+    if (!id || !v || !sb.segments.length) { if (sb.active) { sb.active = null; sbHide(); } return; }
+    if (Date.now() < sb.cooldownUntil) return;
+    const pos = v.currentTime;
+    const seg = sb.segments.find((s) => pos >= s.start && pos < s.end - 0.4);
+    if (seg && seg !== sb.active) { sb.active = seg; sbShow(seg); }
+    else if (!seg && sb.active) { sb.active = null; sbHide(); }
+  }, 250);
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!sb.active || !SB_OK.has(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const seg = sb.active;
+      const to = seg.end + 0.3;
+      try { const p = ytPlayer(); p ? p.seekTo(to, true) : (videoEl().currentTime = to); } catch {}
+      sb.cooldownUntil = Date.now() + 2500;
+      sb.active = null;
+      sbHide();
+      sbLog(`skipped ${seg.category} ${Math.round(seg.start)}–${Math.round(seg.end)} s in ${sb.videoId}`);
+    },
+    true
+  );
 
   // (3b) Swallow "orphan" key-ups. The OK/BACK press that leaves the RaspiCast
   // player switches to this frame between keydown and keyup, so the keyup lands
@@ -642,7 +978,7 @@
     'keydown',
     (e) => {
       if (e.key !== 'ArrowUp' || !e.isTrusted) return;
-      if (native) return; // leanback's player uses UP itself (8)
+      if (native || ownId) return; // leanback's player uses UP itself (8, 9)
       const before = focusedEl();
       const hash = location.hash;
       setTimeout(() => {

@@ -91,6 +91,18 @@ export function createYoutubeApp(ctx = {}) {
   let currentLoad = null; // the last `load` (videoId + start position)
   const NATIVE_FAIL_MS = 25000;
 
+  // Settings › Player: 'embed' = this player, leanback only as the fallback for
+  // embedding-disabled videos; 'native' = EVERY video plays in leanback (the
+  // embed is never used for a cast, so there is no embed <-> leanback hand-off).
+  let playerMode = 'embed';
+  const nativeOnly = () => playerMode === 'native' && !!ctx.nativePlay;
+  function setPlayerMode(mode) {
+    const m = mode === 'native' ? 'native' : 'embed';
+    if (m === playerMode) return;
+    playerMode = m;
+    log(`[player] mode ${m === 'native' ? 'native only (YouTube TV player)' : 'RaspiCast player + native fallback'} — applies from the next video`);
+  }
+
   // captions (browser-local toggle; the app can also push a track via setSubtitlesTrack)
   let ccOn = false;
   let ccAvailable = false;
@@ -415,10 +427,13 @@ export function createYoutubeApp(ctx = {}) {
   }
 
   function doLoad(l) {
-    log('load ' + l.videoId + ' @ ' + Math.round(l.position || 0) + 's');
-    stopNative(); // a native-fallback video was playing — RaspiCast takes over again
+    const viaNative = nativeOnly();
+    log('load ' + l.videoId + ' @ ' + Math.round(l.position || 0) + 's' + (viaNative ? ' (native)' : ''));
+    // A native video was playing — RaspiCast's player takes over again. In
+    // native-only mode leanback simply switches to the next video instead.
+    if (!viaNative) stopNative();
     currentLoad = { videoId: l.videoId, position: l.position || 0 };
-    if (foreground) setLayersVisible(true);
+    if (foreground && !viaNative) setLayersVisible(true);
     bufferingSince = 0;
     clearError();
     clearAllLoadTimers();
@@ -429,12 +444,14 @@ export function createYoutubeApp(ctx = {}) {
     loadSeq++;
     cancelFade();
     player.load(l.videoId);
-    yt.loadVideoById({ videoId: l.videoId, startSeconds: l.position || 0 });
     badge.textContent = l.videoId;
     ccOn = false; ccAvailable = false; ccTracks = [];
     player.captionsState({ available: false, enabled: false });
     sponsor.load(l.videoId);
     clearInterval(durPoll);
+
+    if (viaNative) { startNative(currentLoad, 'native'); return; }
+    yt.loadVideoById({ videoId: l.videoId, startSeconds: l.position || 0 });
 
     unstartedTimer = setTimeout(() => {
       const st = ytState();
@@ -486,17 +503,21 @@ export function createYoutubeApp(ctx = {}) {
   }
 
   // --- native fallback (embedding disabled → leanback plays it) ---------------
-  function startNative(l) {
+  // reason: 'fallback' (the embed refused it) | 'native' (native-only mode).
+  function startNative(l, reason = 'fallback') {
     if (!ctx.nativePlay) return;
     clearAllLoadTimers();
     clearError();
-    try { yt.stopVideo(); } catch {}
+    if (yt && ready) { try { yt.stopVideo(); } catch {} }
+    if (native) clearTimeout(native.failTimer); // native → native: leanback switches video
     const vol = want.vol ?? 100;
     native = {
       videoId: l.videoId, playing: false, failTimer: null,
       state: { yts: YTS.BUFFERING, t: l.position || 0, d: 0, vol, muted: want.muted },
     };
-    log('native fallback ' + l.videoId + ': embedding disabled by uploader — playing it in the YouTube TV app');
+    log(reason === 'native'
+      ? 'native ' + l.videoId + ': native-only mode — playing it in the YouTube TV app'
+      : 'native fallback ' + l.videoId + ': embedding disabled by uploader — playing it in the YouTube TV app');
     setLayersVisible(false);
     player.stall();
     const n = native;
@@ -518,7 +539,8 @@ export function createYoutubeApp(ctx = {}) {
   function nativeFailed(why) {
     const id = native?.videoId || currentLoad?.videoId || '?';
     stopNative();
-    showError('Cannot play this video (embedding disabled by uploader)',
+    if (nativeOnly()) showError('Cannot play this video in the YouTube TV player', 'native playback failed for ' + id + ': ' + why);
+    else showError('Cannot play this video (embedding disabled by uploader)',
       'onError 150: embedding disabled by uploader — native fallback failed for ' + id + ': ' + why);
   }
 
@@ -586,6 +608,9 @@ export function createYoutubeApp(ctx = {}) {
       return;
     }
     if (native && cmd.type !== 'load' && dispatchNative(cmd)) return;
+    // Native-only mode never needs the IFrame player for a cast.
+    if (cmd.type === 'load' && nativeOnly()) { pendingLoad = null; doLoad(cmd); return; }
+    if (cmd.type === 'idle') { onIdle(); return; }
     if (!yt || !ready) { if (cmd.type === 'load') pendingLoad = cmd; return; }
     switch (cmd.type) {
       case 'load': doLoad(cmd); break;
@@ -611,21 +636,24 @@ export function createYoutubeApp(ctx = {}) {
         cmd.muted ? yt.mute() : yt.unMute();
         player.senderVolume(Math.max(0, Math.min(100, cmd.level)), !!cmd.muted);
         break;
-      case 'idle':
-        // The receiver went idle (cast ended). Clean up the player; the manager
-        // foregrounds the home shell afterwards.
-        clearError();
-        clearAllLoadTimers();
-        fadeOut('stop');
-        player.idle();
-        streaming = false;
-        updateIdleHint();
-        badge.textContent = 'idle';
-        break;
       case 'subtitles':
         applyAppSubtitles(cmd.languageCode || '', cmd.raw || {});
         break;
     }
+  }
+
+  // The receiver went idle (cast ended). Clean up the player; the manager
+  // foregrounds the home shell afterwards.
+  function onIdle() {
+    stopNative();
+    clearError();
+    clearAllLoadTimers();
+    pendingLoad = null;
+    fadeOut('stop');
+    player.idle();
+    streaming = false;
+    updateIdleHint();
+    badge.textContent = 'idle';
   }
 
   // --- queue -----------------------------------------------------------------
@@ -969,9 +997,35 @@ export function createYoutubeApp(ctx = {}) {
     goHome();
   }
 
+  // Voice input (manager): pause a PLAYING video while the microphone listens —
+  // the TV's sound would end up in the recording, and decoding competes with the
+  // speech recognition for the CPU (3 s → 20 s+). Returns true if it paused.
+  function pauseForVoice() {
+    if (!streaming || suspended || !foreground) return false;
+    if (native) {
+      if (native.state.yts !== YTS.PLAYING) return false;
+      command('pause');
+      ctx.nativeControl?.({ action: 'pause' });
+      return true;
+    }
+    if (player.getState().playback !== PLAYBACK.PLAYING) return false;
+    command('pause');
+    fadeOut('pause');
+    return true;
+  }
+  function resumeAfterVoice() {
+    if (!streaming || suspended || !foreground) return;
+    if (native) { command('resume'); ctx.nativeControl?.({ action: 'resume' }); return; }
+    cancelFade();
+    command('resume');
+    try { if (yt && yt.playVideo) yt.playVideo(); } catch {}
+  }
+
   return {
     id: 'youtube',
     name: 'Cast YouTube',
+    pauseForVoice,
+    resumeAfterVoice,
     icon: 'youtube',
     el: $('player'),
     show,
@@ -982,6 +1036,7 @@ export function createYoutubeApp(ctx = {}) {
     handleKey,
     dispatch,
     isCasting: () => streaming,
+    setPlayerMode,
     onNative,
     isNative: () => !!native,
     // expose for debugging / self-verification via CDP

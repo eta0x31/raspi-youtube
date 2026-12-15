@@ -1,7 +1,7 @@
 // The home (idle) screen: identity, clock, network status, the tiles (YouTube,
 // Screen Cast, and "Next" to skip the background photo/video), and one QR card (titled "Settings") that opens the Pi's web hub (Settings / Screen share) on a
 // phone. This module owns the content and keeps it current; the background, scrim
-// and burn-in drift are styling.
+// and burn-in dimming are styling.
 
 import { FocusManager } from './focus.js';
 import { icon, NET_ICON } from './icons.js';

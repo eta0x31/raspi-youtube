@@ -29,6 +29,7 @@
   /* ---- accent (default; overridden per palette by [data-accent]) ---------- */
   --accent: #fb5a3a;
   --accent-hi: #ff7154;
+  --on-accent: #fff; /* icons/text on an accent fill */
 
   /* ---- spacing scale ------------------------------------------------------ */
   --space-0: 0;
@@ -68,7 +69,7 @@
 :root[data-accent="amber"]   { --accent: #f59e0b; --accent-hi: #fbbf24; }
 :root[data-accent="rose"]    { --accent: #f43f6e; --accent-hi: #fb7199; }
 :root[data-accent="cyan"]    { --accent: #22b8cf; --accent-hi: #3dd6e8; }
-:root[data-accent="mono"]    { --accent: #e6e6e6; --accent-hi: #ffffff; }
+:root[data-accent="mono"]    { --accent: #e6e6e6; --accent-hi: #ffffff; --on-accent: #111; }
 
 /* ---- Manrope (variable, self-hosted, offline) ---------------------------- */
 @font-face {

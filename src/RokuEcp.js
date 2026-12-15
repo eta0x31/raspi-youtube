@@ -29,6 +29,7 @@ const ROKU_KEYS = {
   Play: 'playpause', Rev: 'rewind', Fwd: 'forward', InstantReplay: 'rewind',
   VolumeUp: 'volup', VolumeDown: 'voldown', VolumeMute: 'mute',
   ChannelUp: 'up', ChannelDown: 'down',
+  Search: 'voice',
 };
 const REPEATABLE = new Set(['up', 'down', 'left', 'right', 'volup', 'voldown', 'backspace']);
 

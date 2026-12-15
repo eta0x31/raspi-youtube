@@ -303,7 +303,7 @@ export default class Bridge extends EventEmitter {
   // settings (About/logs/rename); `/api/background` is for the kiosk only; `/logs`
   // is diagnostic and not for the whole LAN.
   #protectedPath(p) {
-    return ['/go', '/config', '/share', '/settings', '/remote', '/api/wifi', '/api/remote', '/api/system', '/api/update', '/api/background', '/logs'].some(
+    return ['/go', '/config', '/share', '/settings', '/remote', '/api/wifi', '/api/remote', '/api/voice', '/api/system', '/api/update', '/api/background', '/logs'].some(
       (base) => p === base || p.startsWith(`${base}/`)
     );
   }

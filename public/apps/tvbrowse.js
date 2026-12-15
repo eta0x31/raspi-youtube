@@ -9,6 +9,10 @@
 // (or BACK → "End stream"), the manager returns here, to the screen the video
 // was picked from.
 //
+// Settings › Player = "YouTube TV only" changes this: leanback then plays what it
+// opens itself (Browse picks, "Link with TV code" casts) and reports ownPlay /
+// ownEnd, so the manager brings this frame to the front and takes it away again.
+//
 // The iframe is preloaded (parked, see park()) at boot by the manager and then kept, so coming
 // back is instant and the leanback session/navigation survives. Preloading also
 // keeps leanback's Lounge session online from boot, so a phone linked via
@@ -32,6 +36,10 @@ export function createTvBrowseApp(ctx) {
   // player can't (embedding disabled). The frame is shown full screen ABOVE the
   // YouTube app, which still owns the session (manager `current` stays 'youtube').
   let native = false;
+  // Settings › Player. 'native': leanback also plays the videos it opens itself
+  // (Browse picks, "Link with TV code" casts) — tv-browse.js (9).
+  let playerMode = 'embed';
+  let ownVideo = null; // the video leanback is playing on its own (native mode)
 
   function ensureFrame() {
     if (frame) return;
@@ -40,7 +48,20 @@ export function createTvBrowseApp(ctx) {
     frame.src = TV_URL;
     frame.allow = 'autoplay; encrypted-media';
     frame.setAttribute('tabindex', '0');
+    // tv-browse.js starts in 'embed' mode; tell it the real one once it runs.
+    frame.addEventListener('load', sendConfig);
     root.appendChild(frame);
+  }
+
+  // Player mode + the accent colour (for tv-browse.js's SponsorBlock prompt).
+  function sendConfig() {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    post({ type: 'config', playerMode, accent });
+  }
+  function setPlayerMode(mode) {
+    playerMode = mode === 'native' ? 'native' : 'embed';
+    if (playerMode !== 'native') ownVideo = null;
+    sendConfig();
   }
 
   // Move keyboard focus OUT of the frame, back to the RaspiCast page. frame.blur()
@@ -100,6 +121,34 @@ export function createTvBrowseApp(ctx) {
       case 'nativeError':
         ctx.onNative?.(msg);
         return;
+      case 'ownPlay':
+        // Native mode: leanback plays a video by itself (Browse pick, or a cast
+        // from a phone linked with "Link with TV code") → bring Browse to the front.
+        ownVideo = msg.videoId || null;
+        ctx.onLeanbackPlay?.(ownVideo);
+        return;
+      case 'ownEnd':
+        ownVideo = null;
+        ctx.onLeanbackEnd?.(msg.videoId);
+        return;
+      case 'log':
+        // Diagnostics from tv-browse.js (e.g. SponsorBlock) → the session log.
+        if (typeof msg.msg !== 'string') return;
+        fetch('/log', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ msg: msg.msg.slice(0, 600) }),
+        }).catch(() => {});
+        return;
+      case 'screen':
+        // Leanback's Lounge screen → the receiver (DIAL pairing in native mode).
+        if (typeof msg.screenId !== 'string') return;
+        fetch('/leanback/screen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ screenId: msg.screenId, deviceId: msg.deviceId || '' }),
+        }).catch(() => {});
+        return;
       case 'recs': {
         const pend = recsPending.get(msg.reqId);
         if (!pend) return;
@@ -158,6 +207,8 @@ export function createTvBrowseApp(ctx) {
 
   function suspend() {
     foreground = false;
+    // Leanback's own video must not keep playing in the parked 2x2 px frame.
+    if (ownVideo) post({ type: 'ownPause' });
     if (native) return; // the YouTube app shows/hides the native layer itself
     if (frame) park(); // also hands keyboard focus back to the RaspiCast page
     else root.classList.add('app-hidden');
@@ -209,6 +260,8 @@ export function createTvBrowseApp(ctx) {
     // Text / delete from the phone remote → leanback's own search keyboard
     // (tv-browse.js presses its on-screen keys; see there for why not key events).
     typeText(text) { post({ type: 'text', text }); },
+    // Voice input: replace the search query with the recognised text.
+    search(text) { post({ type: 'search', text }); },
     requestRecs,
     backspace() { post({ type: 'backspace' }); },
     playNative,
@@ -217,5 +270,7 @@ export function createTvBrowseApp(ctx) {
     hideNative,
     stopNative,
     isNative: () => native,
+    setPlayerMode,
+    isPlayingOwn: () => !!ownVideo,
   };
 }

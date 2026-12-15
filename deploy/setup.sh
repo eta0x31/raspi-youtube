@@ -66,12 +66,13 @@ apt-get update -y -o Dpkg::Progress-Fancy=0
 # cage (wlroots kiosk compositor) + Xwayland (cage aborts without it), Pi-OS
 # Chromium WITH rpi-chromium-mods (the V4L2 H.264 decode patches), seatd for
 # DRM/input access, Plymouth for the splash, cec-utils + ir-keytable for the TV
-# remote, openssl for the screen-share certificate.
+# remote, openssl for the screen-share certificate, alsa-utils (arecord) for the
+# voice-input microphone.
 apt-get install -y --no-install-recommends -o Dpkg::Progress-Fancy=0 \
   cage xwayland seatd wlrctl \
   chromium chromium-common rpi-chromium-mods \
   plymouth plymouth-themes plymouth-label \
-  cec-utils v4l-utils ir-keytable \
+  cec-utils v4l-utils ir-keytable alsa-utils \
   xz-utils ca-certificates curl openssl python3 \
   fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji
 fc-cache -f >/dev/null 2>&1 || true
@@ -99,6 +100,51 @@ if [ "$need_node" -eq 1 ]; then
   for b in node npm npx; do ln -sf "/opt/nodejs/bin/$b" "/usr/local/bin/$b"; done
 fi
 echo "node $(/usr/local/bin/node -v)"
+
+# ---------------------------------------------------------------------------
+# Voice input (🟢 green): on-device speech recognition with whisper.cpp. Built
+# from source on the Pi (no armv8.0 binaries upstream; -mcpu=native for NEON)
+# into /opt/raspicast/whisper, outside the releases, so updates only rebuild when
+# WHISPER_VERSION or the CPU changes. Two compile jobs only: a full-load -j4
+# build browned out a Pi 4 on a marginal power supply (hard reset, under-voltage). A failure here never fails the install:
+# voice input then reports "not installed" and everything else works.
+WHISPER_VERSION=1.9.6
+WHISPER_MODEL=base-q5_1
+WHISPER_DIR="${APP_ROOT}/whisper"
+progress 37 "Speech recognition (whisper.cpp ${WHISPER_VERSION})"
+install_whisper() {
+  local cpu stamp want build
+  cpu="$(awk -F: '/CPU part/{gsub(/ /,"",$2); print $2; exit}' /proc/cpuinfo)"
+  want="${WHISPER_VERSION} $(uname -m) ${cpu:-unknown}"
+  stamp="${WHISPER_DIR}/bin/.build"
+  if [ -x "${WHISPER_DIR}/bin/whisper-cli" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
+    echo "whisper.cpp ${WHISPER_VERSION} already built"
+  else
+    apt-get install -y --no-install-recommends -o Dpkg::Progress-Fancy=0 cmake build-essential || return 1
+    build="$(mktemp -d)"
+    echo "Building whisper.cpp ${WHISPER_VERSION} (takes about 20 minutes on a Pi 4)"
+    { curl -fsSL "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v${WHISPER_VERSION}.tar.gz" \
+        | tar -xz -C "$build" --strip-components=1; } \
+      && cmake -S "$build" -B "$build/out" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+           -DGGML_NATIVE=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF >/dev/null \
+      && cmake --build "$build/out" -j 2 --target whisper-cli >/dev/null \
+      && install -D -m 755 "$build/out/bin/whisper-cli" "${WHISPER_DIR}/bin/whisper-cli" \
+      && echo "$want" > "$stamp"
+    local rc=$?
+    rm -rf "$build"
+    [ "$rc" -eq 0 ] || return 1
+  fi
+  local model="${WHISPER_DIR}/models/ggml-${WHISPER_MODEL}.bin"
+  if [ ! -s "$model" ]; then
+    install -d "${WHISPER_DIR}/models"
+    curl -fsSL "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${WHISPER_MODEL}.bin" -o "${model}.part" \
+      && mv "${model}.part" "$model" || { rm -f "${model}.part"; return 1; }
+  fi
+  # Models of earlier releases.
+  find "${WHISPER_DIR}/models" -name 'ggml-*.bin' ! -name "ggml-${WHISPER_MODEL}.bin" -delete 2>/dev/null || true
+}
+# Every step returns on failure explicitly: `set -e` is off inside an `||` list.
+install_whisper || warn "speech recognition not installed — voice input is unavailable"
 
 # ---------------------------------------------------------------------------
 progress 40 "Kiosk access (seat, video, input)"

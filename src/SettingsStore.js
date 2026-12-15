@@ -50,6 +50,15 @@ export default class SettingsStore {
   replace(obj) {
     this.#data = this.#normalize({ ...this.#defaults, ...(obj || {}) });
     this.#save();
+    for (const fn of this.#listeners) {
+      try { fn(this.#data); } catch { /* a listener must not break saving */ }
+    }
     return this.#data;
+  }
+
+  // Called after every replace() with the new settings.
+  #listeners = [];
+  onChange(fn) {
+    this.#listeners.push(fn);
   }
 }

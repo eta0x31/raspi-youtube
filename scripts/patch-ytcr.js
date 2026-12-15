@@ -57,6 +57,10 @@ const HOOK = `
                         if (__rc_s) { __rc_s.sendMessage(new Message(null, name, payload || {})); }
                     } catch (__rc_he) {}
                 };
+                // The app itself (start()/stop()/state): src/receiver.js switches the
+                // library's Lounge off while the YouTube TV app handles phones (DIAL
+                // discovery keeps running — the DIAL server is separate).
+                player.__rcYoutubeApp = this;
             }
         } catch (__rc_he0) {}
         ${HOOK_END}`;
@@ -127,8 +131,230 @@ function patchBindParams() {
   console.log('[patch-ytcr] patched: BindParams now advertises a Chromecast Lounge identity (set RC_IMPERSONATE=0 to disable).');
 }
 
+// --- DIAL launch hook (Settings › Player = "YouTube TV only") ----------------
+// A phone that taps "RaspiCast" in its Cast menu DIAL-launches the YouTube app
+// with a `pairingCode`; the library registers that code for ITS OWN Lounge screen.
+// The hook lets our Player (`__rcDialLaunch`, set in src/receiver.js) register it
+// for the YouTube TV app (leanback) in the kiosk instead — the phone then talks to
+// leanback directly, exactly like with a real smart TV. The hook returns false
+// (→ the library's normal path) when that mode is off or the registration fails.
+const LAUNCH_START = '/*__RC_LAUNCH_HOOK_START__*/';
+const LAUNCH_END = '/*__RC_LAUNCH_HOOK_END__*/';
+const LAUNCH_ANCHOR = 'const theme = (Array.isArray(themeData) ? themeData[0] : themeData);';
+const LAUNCH_HOOK = `
+        ${LAUNCH_START}
+        try {
+            const __rc_lp = __classPrivateFieldGet(this, _YouTubeApp_player, "f");
+            if (pairingCode && __rc_lp && typeof __rc_lp.__rcDialLaunch === 'function' && await __rc_lp.__rcDialLaunch(pairingCode, theme)) {
+                return this.pid;
+            }
+        } catch (__rc_le) { __classPrivateFieldGet(this, _YouTubeApp_logger, "f").warn('[raspicast] DIAL launch hook failed:', __rc_le); }
+        ${LAUNCH_END}`;
+
+function patchLaunch(src) {
+  const prev = src.indexOf(LAUNCH_START);
+  if (prev !== -1) {
+    const end = src.indexOf(LAUNCH_END, prev);
+    if (end !== -1) {
+      const lineStart = src.lastIndexOf('\n', prev) + 1;
+      src = src.slice(0, lineStart) + src.slice(end + LAUNCH_END.length + 1);
+    }
+  }
+  const at = src.indexOf(LAUNCH_ANCHOR);
+  if (at === -1) {
+    console.warn('[patch-ytcr] DIAL launch anchor not found — library layout changed? DIAL → YouTube TV not installed.');
+    return src;
+  }
+  const insertAt = at + LAUNCH_ANCHOR.length;
+  console.log('[patch-ytcr] patched: DIAL launch hook installed (pairing → YouTube TV in native mode).');
+  return src.slice(0, insertAt) + LAUNCH_HOOK + src.slice(insertAt);
+}
+
+// --- Session: stop the endless lounge-token refresh loop ----------------------
+// yt-cast-receiver 2.1.0: when begin() fails (YouTube returns no session —
+// "Received messages for establishing session: []"), end() tries to send
+// `loungeScreenDisconnected` for a session that never existed. That send fails
+// (no SID/gsessionid) → the task's onError calls #refreshLoungeToken(), which
+// overwrites the STOPPING status with 'refreshing' → begin() fails again → end()
+// → … forever: a new lounge token every ~30 ms, ~350 log lines/s and ~half a CPU
+// core, from boot on. On the TV's USB port that extra load browned the Pi out.
+// Three surgical fixes (each idempotent via its marker):
+//   1. end() only sends the disconnect when the bind params can address a
+//      session, and never waits longer than 5 s for it;
+//   2. #refreshLoungeToken() does nothing while the session is stopping/stopped;
+//   3. the refresh's `finally` tolerates a missing old RPC connection.
+const SESSION_TARGET = path.join(
+  __dirname, '..', 'node_modules', 'yt-cast-receiver', 'dist', 'lib', 'app', 'Session.js'
+);
+const SESSION_FIXES = [
+  {
+    name: 'end() skips the disconnect message without a session',
+    marker: '/*__RC_END_FIX_v1__*/',
+    find: '                await this.sendMessage(new Message.LoungeScreenDisconnected());\n',
+    replace: `                /*__RC_END_FIX_v1__*/
+                let __rc_canSend = true;
+                try { __classPrivateFieldGet(this, _Session_bindParams, "f").toQueryString('sendMessage', null); } catch (__rc_e) { __rc_canSend = false; }
+                if (__rc_canSend) {
+                    await Promise.race([
+                        this.sendMessage(new Message.LoungeScreenDisconnected()),
+                        new Promise((__rc_r) => setTimeout(__rc_r, 5000))
+                    ]);
+                }
+`,
+  },
+  {
+    name: 'no lounge-token refresh while stopping/stopped',
+    marker: '/*__RC_REFRESH_GUARD_v1__*/',
+    find: `_Session_refreshLoungeToken = async function _Session_refreshLoungeToken() {
+    __classPrivateFieldSet(this, _Session_status, 'refreshing', "f");`,
+    replace: `_Session_refreshLoungeToken = async function _Session_refreshLoungeToken() {
+    /*__RC_REFRESH_GUARD_v1__*/
+    const __rc_status = __classPrivateFieldGet(this, _Session_status, "f");
+    if (__rc_status === STATUSES.STOPPING || __rc_status === STATUSES.STOPPED) {
+        __classPrivateFieldGet(this, _Session_logger, "f").debug(\`[yt-cast-receiver] (\${__classPrivateFieldGet(this, _Session_client, "f").name}) Not refreshing lounge token — session is \${__rc_status}.\`);
+        return;
+    }
+    __classPrivateFieldSet(this, _Session_status, 'refreshing', "f");`,
+  },
+  {
+    name: 'refresh tolerates a missing old RPC connection',
+    marker: '/*__RC_OLDRPC_FIX_v1__*/',
+    find: `        oldRPC.removeAllListeners();
+        oldRPC.close();`,
+    replace: `        /*__RC_OLDRPC_FIX_v1__*/
+        oldRPC?.removeAllListeners();
+        oldRPC?.close();`,
+  },
+];
+
+// --- Screen id secret (YouTube, since December 2026) ---------------------------
+// YouTube now rejects every Lounge bind request for a screen without its secret:
+// `403 Invalid or missing screen id secret` (the library parses that HTML as "no
+// messages" → "Failed to start YouTubeApp"). Like YouTube's own TV client:
+//   - generate_screen_id?enable_screen_id_secret_generation=true returns JSON
+//     {screenId, screenIdSecret} instead of a plain id;
+//   - each bind request (init, rpc, send) and get_pairing_code carries
+//     screenIdSecret=<secret>&enforce_screen_id_secret_validation=true.
+// The secret lives on BindParams (`screenIdSecret`, untouched by reset()) and is
+// stored with the screen id in the MDX context. A stored id WITHOUT a secret is
+// discarded, so a fresh id + secret is generated (phones paired with the old
+// RaspiCast Lounge screen have to pick "RaspiCast" in the Cast menu once more).
+const BIND_SECRET_FIXES = [
+  {
+    name: 'bind requests carry the screen id secret',
+    marker: '/*__RC_SECRET_QS_v1__*/',
+    find: "        return params ? queryString.stringify(params) : '';",
+    replace: `        /*__RC_SECRET_QS_v1__*/
+        if (params && this.screenIdSecret) {
+            params.screenIdSecret = this.screenIdSecret;
+            params.enforce_screen_id_secret_validation = 'true';
+        }
+        return params ? queryString.stringify(params) : '';`,
+  },
+];
+const PAIRING_TARGET = path.join(
+  __dirname, '..', 'node_modules', 'yt-cast-receiver', 'dist', 'lib', 'app', 'PairingCodeRequestService.js'
+);
+const PAIRING_SECRET_FIXES = [
+  {
+    name: 'pairing-code requests carry the screen id secret',
+    marker: '/*__RC_SECRET_PAIR_v1__*/',
+    find: `        'device_id': __classPrivateFieldGet(this, _PairingCodeRequestService_bindParams, "f").id
+    });`,
+    replace: `        'device_id': __classPrivateFieldGet(this, _PairingCodeRequestService_bindParams, "f").id
+    });
+    /*__RC_SECRET_PAIR_v1__*/
+    if (__classPrivateFieldGet(this, _PairingCodeRequestService_bindParams, "f").screenIdSecret) {
+        params.set('screenIdSecret', __classPrivateFieldGet(this, _PairingCodeRequestService_bindParams, "f").screenIdSecret);
+        params.set('enforce_screen_id_secret_validation', 'true');
+    }`,
+  },
+];
+SESSION_FIXES.push(
+  {
+    name: 'screen ids are generated with a secret',
+    marker: '/*__RC_SECRET_GEN_v1__*/',
+    find: '    const url = URLS.GENERATE_SCREEN_ID;',
+    replace: "    /*__RC_SECRET_GEN_v1__*/\n    const url = `${URLS.GENERATE_SCREEN_ID}?enable_screen_id_secret_generation=true`;",
+  },
+  {
+    name: 'the secret is read from the generated screen id',
+    marker: '/*__RC_SECRET_PARSE_v1__*/',
+    find: '        const screenId = await response.text();\n',
+    replace: `        /*__RC_SECRET_PARSE_v1__*/
+        const __rc_raw = await response.text();
+        let screenId = __rc_raw.trim();
+        let __rc_json = null;
+        try { __rc_json = JSON.parse(__rc_raw); } catch (__rc_e) { /* old plain-text answer */ }
+        if (__rc_json && typeof __rc_json.screenId === 'string') {
+            screenId = __rc_json.screenId;
+            __classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret = __rc_json.screenIdSecret || undefined;
+        }
+        else {
+            delete __classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret;
+        }
+`,
+  },
+  {
+    name: 'a stored screen id is only reused with its secret',
+    marker: '/*__RC_SECRET_STORED_v1__*/',
+    find: `            if (storedMdxContext?.screenId) {
+                __classPrivateFieldGet(this, _Session_screen, "f").id = storedMdxContext.screenId;`,
+    replace: `            /*__RC_SECRET_STORED_v1__*/
+            if (storedMdxContext?.screenId && !storedMdxContext.screenIdSecret) {
+                __classPrivateFieldGet(this, _Session_logger, "f").info(\`[yt-cast-receiver] (\${__classPrivateFieldGet(this, _Session_client, "f").name}) Stored screen ID has no secret — generating a new one.\`);
+            }
+            if (storedMdxContext?.screenId && storedMdxContext.screenIdSecret) {
+                __classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret = storedMdxContext.screenIdSecret;
+                __classPrivateFieldGet(this, _Session_screen, "f").id = storedMdxContext.screenId;`,
+  },
+  {
+    name: 'the secret is stored with the screen id',
+    marker: '/*__RC_SECRET_SAVE_v1__*/',
+    find: '        screenId: __classPrivateFieldGet(this, _Session_screen, "f").id\n',
+    replace: `        screenId: __classPrivateFieldGet(this, _Session_screen, "f").id,
+        /*__RC_SECRET_SAVE_v1__*/
+        screenIdSecret: __classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret
+`,
+  },
+);
+
+// Apply marker-guarded, exactly-once text replacements to one library file.
+function patchFile(target, fixes, check) {
+  const label = path.basename(target);
+  if (!existsSync(target)) {
+    console.warn(`[patch-ytcr] ${label} not found, skipping: ${target}`);
+    return;
+  }
+  let src = readFileSync(target, 'utf8');
+  if (check && !check.test(src)) {
+    console.warn(`[patch-ytcr] ${label}: unexpected layout — library changed? Fixes not installed.`);
+    return;
+  }
+  let changed = false;
+  for (const fix of fixes) {
+    if (src.includes(fix.marker)) continue;
+    const count = src.split(fix.find).length - 1;
+    if (count !== 1) {
+      console.warn(`[patch-ytcr] ${label}: anchor for "${fix.name}" found ${count}× — library layout changed? Not applied.`);
+      continue;
+    }
+    src = src.replace(fix.find, () => fix.replace);
+    changed = true;
+    console.log(`[patch-ytcr] patched ${label}: ${fix.name}.`);
+  }
+  if (changed) writeFileSync(target, src, 'utf8');
+}
+
+function patchSession() {
+  patchFile(SESSION_TARGET, SESSION_FIXES, /^import \{[^}]*\bSTATUSES\b[^}]*\} from '\.\.\/Constants\.js';/m);
+  patchFile(BIND_TARGET, BIND_SECRET_FIXES);
+  patchFile(PAIRING_TARGET, PAIRING_SECRET_FIXES);
+}
+
 function main() {
   patchBindParams();
+  patchSession();
   if (!existsSync(TARGET)) {
     console.warn(`[patch-ytcr] target not found, skipping: ${TARGET}`);
     return;
@@ -179,6 +405,7 @@ function main() {
     src = src.slice(0, insertAt) + HOOK + src.slice(insertAt);
   }
 
+  src = patchLaunch(src);
   writeFileSync(TARGET, src, 'utf8');
   console.log('[patch-ytcr] patched: setSubtitlesTrack → doSetSubtitles() + CC echo; reverse CC sync hook installed.');
 }

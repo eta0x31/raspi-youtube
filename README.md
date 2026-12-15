@@ -15,6 +15,9 @@ with hardware H.264 decoding**.
   (`https://<pi>:8443/share`).
 - **Phone remote.** A web remote at `/remote`, and Roku-ECP support for
   universal remote apps.
+- **Voice input.** Plug in a USB microphone, press 🟢 green and speak: the
+  text is recognised on the Pi (whisper.cpp, offline) and searched on YouTube
+  or typed into the field on screen.
 - **One-line install and in-app updates** from GitHub releases.
 
 ## Requirements
@@ -127,9 +130,49 @@ categories and their sources are in `public/ui/background-catalog.js`.
 | Arrows / OK / Back | navigate the interface |
 | Up at the top edge | app switcher |
 | 🔴 red / 🔵 blue | YouTube / screen share |
+| 🟢 green | voice input (needs a USB microphone) |
 
 On the home screen, the QR code opens the settings page on your phone. Pages
 opened from another device ask for the 6-digit access code shown on the TV.
+
+## Player
+
+**Settings › Player** chooses which player plays YouTube videos:
+
+- **RaspiCast + fallback** (default): videos play in RaspiCast's own player
+  (YouTube embed with RaspiCast's controls, SponsorBlock, ad skipping). Videos
+  whose uploader disabled embedding play in the YouTube TV player instead.
+- **YouTube TV only**: every video plays in the YouTube TV player
+  (youtube.com/tv, the same app the Browse tile shows), with its own controls.
+  A phone that taps **RaspiCast** in its Cast menu is paired with the YouTube TV
+  player itself, the way a real smart TV pairs: RaspiCast only answers the
+  phone's discovery (DIAL) and registers the phone's pairing code for the
+  YouTube TV app, which the phone then controls directly (queue, seek bar,
+  volume). The TV switches to the player when the phone starts a video and
+  returns to the home screen when the phone ends it. If that registration
+  fails, the phone is paired with RaspiCast's own receiver as before. A video
+  picked in Browse plays there directly.
+
+The setting applies from the next video.
+
+## Voice input
+
+Connect any USB microphone (a USB headset adapter or webcam works too) and press
+🟢 **green** on the remote, or **Voice** on the phone remote. Speak; recording
+stops by itself after a short pause, or press OK / 🟢 to finish early and BACK
+to cancel. The text then goes where you are:
+
+- in **YouTube** (Browse), it becomes the search query;
+- in a **text field** on the TV (Wi-Fi password, cast name), it is typed in;
+- **anywhere else**, YouTube opens and searches for it.
+
+Speech is recognised on the Pi with [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+(`base` model, multilingual); no audio leaves the device. The installer builds
+it once (about 20 minutes on a Pi 4) into `/opt/raspicast/whisper`; later
+updates reuse it. **Settings › Voice input** sets the language (English, Deutsch,
+Français, …; a query takes about 3–4 seconds to recognise on a Pi 4, *Automatic*
+detection about 15) and shows whether a microphone was found. A specific ALSA
+device can be forced with `RASPICAST_MIC=plughw:CARD=…,DEV=0`.
 
 ## Layout on the Pi
 
@@ -137,6 +180,7 @@ opened from another device ask for the 6-digit access code shown on the TV.
 /opt/raspicast/releases/<version>   installed releases (active + previous)
 /opt/raspicast/current              → the active release
 /opt/raspicast/data                 settings, logs, certificate, update.log
+/opt/raspicast/whisper              speech recognition (whisper-cli + model)
 /etc/raspicast/install.env          install options (reused by updates)
 ```
 
