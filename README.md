@@ -12,7 +12,7 @@ with hardware H.264 decoding**.
 - **Browse YouTube on the TV.** youtube.com/tv runs in the kiosk as a video
   picker.
 - **Screen share.** Show a computer's screen on the TV over WebRTC
-  (`https://<pi>:8443/share`).
+  (`http://<pi>:8099/share`, which hands off to HTTPS on port 8443).
 - **Phone remote.** A web remote at `/remote`, and Roku-ECP support for
   universal remote apps.
 - **Voice input.** Plug in a USB microphone, press 🟢 green and speak: the
@@ -134,6 +134,13 @@ categories and their sources are in `public/ui/background-catalog.js`.
 
 On the home screen, the QR code opens the settings page on your phone. Pages
 opened from another device ask for the 6-digit access code shown on the TV.
+
+The web pages (Remote, Settings) run over plain HTTP, so no certificate warning
+appears. **Screen Cast** is the exception: browsers only allow screen sharing over
+HTTPS, and RaspiCast secures it with its own (self-signed) certificate, since
+certificate authorities don't issue certificates for local addresses. Before the
+switch to HTTPS, the page explains the browser's security warning. Accept it once
+per browser (**Advanced** → **Proceed**).
 
 ## Player
 

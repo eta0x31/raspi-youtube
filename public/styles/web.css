@@ -59,12 +59,22 @@ a.ds-row { text-decoration: none; }
 .ds-row .label-2 .t-caption { color: var(--text-muted); font-weight: 400; }
 .ds-row .lead .icon { width: 2.25rem; height: 2.25rem; }
 
-/* buttons as real <button>s */
-button.ds-button { font-family: var(--font); width: 100%; justify-content: center; min-height: 5.5rem; }
+/* buttons as real <button>s (or links that navigate, e.g. "Open Screen Cast") */
+button.ds-button, a.ds-button.primary { font-family: var(--font); width: 100%; justify-content: center; min-height: 5.5rem; }
+a.ds-button { text-decoration: none; box-sizing: border-box; }
 .ds-button.primary { background-color: var(--accent); color: #fff; font-weight: 600; }
 .ds-button.primary .icon { color: #fff; }
 @media (hover: hover) { html.web .ds-button.primary:hover { background-color: var(--accent-hi); } }
-.ds-button:disabled { background-color: var(--surface-3); color: var(--text-dim); cursor: default; }
+.ds-button:disabled, .ds-button[aria-disabled="true"] { background-color: var(--surface-3); color: var(--text-dim); cursor: default; pointer-events: none; }
+
+/* certificate notice (Screen Cast opened over plain HTTP) */
+.web-trust { display: flex; flex-direction: column; gap: var(--space-300); }
+.ds-row.web-notice { align-items: flex-start; min-height: 0; padding: var(--space-300) var(--space-400); }
+html.web .ds-row.web-notice:hover { background-color: var(--surface-2); } /* not interactive */
+.ds-row.web-notice .lead .icon { color: var(--accent); }
+.ds-row.web-notice .label-2 .t-caption { line-height: 1.5; }
+.web-steps { margin: 0; padding-left: 2.25rem; color: var(--text-muted); line-height: 1.5; display: flex; flex-direction: column; gap: var(--space-75); }
+.web-steps b { color: var(--text); font-weight: 600; }
 
 /* segmented choice (screen-share mode) */
 .web-seg { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-100); }
@@ -111,7 +121,15 @@ html.web .ds-stepper .val { min-width: 7rem; }
 
 /* dialogs fill the width */
 html.web .ds-dialog { max-width: calc(100% - 2 * var(--safe)); padding: var(--space-400); gap: var(--space-300); }
-html.web .ds-dialog .actions .ds-button { flex: 1; justify-content: center; }
+html.web .ds-dialog .actions { flex-wrap: wrap; }
+html.web .ds-dialog .actions .ds-button { flex: 1 1 auto; justify-content: center; min-height: 5rem; text-align: center; }
+/* phones: one full-width button per line — three labels never fit side by side
+ * on a 375px screen (iPhone 12 mini) and would push the dialog off-screen */
+@media (max-width: 699px) {
+  html.web .ds-dialog { width: calc(100% - 2 * var(--safe)); box-sizing: border-box; max-height: calc(100% - 2 * var(--safe)); overflow-y: auto; }
+  html.web .ds-dialog .actions { flex-direction: column; align-items: stretch; }
+  html.web .ds-dialog .actions .ds-button { flex: none; width: 100%; box-sizing: border-box; }
+}
 
 /* on-screen keyboard: keys share the row width instead of a fixed size */
 html.web .kb .kb-row, html.web .kb .kb-actions { gap: var(--space-50); }
@@ -122,3 +140,20 @@ html.web .kb .kb-space { flex: 3 1 0; max-width: none; }
 html.web .kb .kb-submit { flex: 2.5 1 0; min-width: 0; font-size: 1.6rem; padding: 0; }
 html.web .kb .kb-field { min-height: 5.5rem; font-size: 2rem; padding: 0 var(--space-300); }
 html.web .kb .kb-caret { height: 2.25rem; }
+
+/* ---- small phones (iPhone 12 mini = 375px, down to 320px) -------------------
+ * Tighter row padding/gaps so a label + value (+ stepper) still fit on one line;
+ * on About the label may give way too, so a long value isn't the only thing cut. */
+@media (max-width: 399px) {
+  html.web .ds-row { gap: var(--space-200); padding-left: var(--space-300); padding-right: var(--space-300); }
+  html.web .ds-row .trail { gap: var(--space-100); }
+  html.web .ds-stepper { gap: 0; }
+  html.web .ds-stepper .val { min-width: 5rem; }
+}
+/* phones: when label + value don't fit, the VALUE gives way first (ellipsis) and
+ * the label only once the value is down to nothing — "Sou… github.com/…" reads
+ * worse than "Source  github.com/eta0…". */
+@media (max-width: 699px) {
+  html.web .ds-row .label, html.web .panel.about .ds-row .label { flex: 0 1 auto; }
+  html.web .ds-row .trail, html.web .panel.about .ds-row .trail { flex: 0 1000 auto; margin-left: auto; }
+}

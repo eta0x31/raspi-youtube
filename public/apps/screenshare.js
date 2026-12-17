@@ -71,10 +71,11 @@ export function createScreenshareApp(ctx = {}) {
   const statusEl = hint.querySelector('.share-status');
   const qrEl = hint.querySelector('.share-qr');
 
-  // The Mac reaches the sender page over the LAN, where getDisplayMedia needs a
-  // secure context — so we point it at the receiver's HTTPS listener (Bridge),
-  // not the plain-http kiosk port. Must match SHARE_HTTPS_PORT in src/Bridge.js.
-  const SHARE_HTTPS_PORT = 8443;
+  // The sender page needs a secure context for getDisplayMedia, but we point the
+  // computer at the plain-HTTP page first: it explains the self-signed certificate
+  // and then hands off to the HTTPS listener (Bridge's /share/open), instead of
+  // dropping the user straight into the browser's security warning.
+  const port = location.port ? `:${location.port}` : '';
 
   let pc = null;
   let currentId = null;
@@ -85,10 +86,10 @@ export function createScreenshareApp(ctx = {}) {
   let shareCode = '';       // 6-digit access code, so the sender auto-logs-in
 
   function link(host) {
-    return host ? `https://${host}:${SHARE_HTTPS_PORT}/share${shareCode ? `?code=${shareCode}` : ''}` : '';
+    return host ? `http://${host}${port}/share${shareCode ? `?code=${shareCode}` : ''}` : '';
   }
   function setShareUrl() {
-    const ipUrl = link(shareIp) || `https://${location.host}/share`;
+    const ipUrl = link(shareIp) || `http://${location.host}/share`;
     const mdnsUrl = link(shareMdns);
     // Show BOTH the IP and the mDNS URL (code stripped from the display text).
     urlEl.textContent = ipUrl.replace(/\?code=.*/, '');

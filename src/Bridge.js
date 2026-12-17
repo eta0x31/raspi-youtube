@@ -24,6 +24,7 @@ export default class Bridge extends EventEmitter {
   #app;
   #server = null;
   #httpsServer = null; // optional TLS listener for the Mac screen-share sender
+  #httpsPort = null; // set once the TLS listener is up (null = no Screen Cast over the LAN)
   #sse = null; // the current SSE response (the browser)
   #keepAlive = null;
   #debugProvider = null;
@@ -64,6 +65,30 @@ export default class Bridge extends EventEmitter {
     app.get('/config', (_req, res) => res.type('html').send(this.#page('config.html')));
     // Phone remote (D-pad, OK, Back, media, colours, text) — see src/Remote.js.
     app.get('/remote', (_req, res) => res.type('html').send(this.#page('remote.html')));
+
+    // Screen Cast hand-off: the hub, Remote and Settings run over plain HTTP, but
+    // the sender page needs HTTPS (getDisplayMedia). /share over HTTP shows a notice
+    // about the self-signed certificate; its "Open Screen Cast" button lands here
+    // (already past the gate), and we switch to the HTTPS listener. The code rides
+    // along because the HTTPS origin may not have the cookie yet. Only hosts we know
+    // are ours are echoed back; anything else falls back to the device's IP.
+    const httpsUrl = (req, page) => {
+      const device = this.#deviceProvider?.() ?? {};
+      const known = [device.ip, device.mdns, 'localhost', '127.0.0.1'].filter(Boolean);
+      const host = known.includes(req.hostname) ? req.hostname : device.ip || req.hostname;
+      const code = this.#access?.code;
+      const query = code ? `?code=${encodeURIComponent(code)}` : '';
+      return `https://${host}:${this.#httpsPort}${page}${query}`;
+    };
+    app.get('/share/open', (req, res) =>
+      res.redirect(this.#httpsPort ? httpsUrl(req, '/share') : '/share'));
+    // Same hand-off for Settings: sharing the log file to WhatsApp & co. (Web Share
+    // API) also needs a secure context. Returned as JSON instead of a redirect so the
+    // page navigates to the HTTPS address DIRECTLY: browsers (iOS Safari in
+    // particular) don't reliably resume a cross-origin redirect after the user
+    // accepts the certificate warning. Gated like the rest of /config.
+    app.get('/config/secure-url', (req, res) =>
+      res.json({ url: this.#httpsPort ? `${httpsUrl(req, '/config')}#about` : null }));
 
     // The player UI (fullscreen YouTube IFrame player).
     app.use('/', express.static(path.join(__dirname, '..', 'public')));
@@ -130,7 +155,9 @@ export default class Bridge extends EventEmitter {
     // access `code` is included ONLY for the local kiosk — the home screen needs it
     // to render the QR cards — and never leaked to other LAN clients.
     app.get('/device', (req, res) => {
-      const info = { ...(this.#deviceProvider?.() ?? {}) };
+      // httpPort/httpsPort let the web pages switch between the plain-HTTP pages
+      // and the HTTPS Screen Cast page (httpsPort is null when there is no cert).
+      const info = { ...(this.#deviceProvider?.() ?? {}), httpPort: this.#port, httpsPort: this.#httpsPort };
       if (!this.#isLocal(req)) delete info.code;
       res.json(info);
     });
@@ -383,12 +410,15 @@ export default class Bridge extends EventEmitter {
     });
   }
 
-  // The screen-share SENDER page (Mac) calls getDisplayMedia, which the browser
-  // only allows in a secure context. The kiosk reaches us over http://localhost
-  // (already secure), but the Mac reaches us over the LAN IP — so serve the SAME
-  // app over HTTPS too, using a self-signed cert if one is present. Without a cert
-  // we skip it: YouTube casting and the local UI are unaffected; only screen share
-  // from the Mac needs this. Cert paths are overridable; defaults sit in <data dir>/.certs/.
+  // The screen-share SENDER page calls getDisplayMedia, which the browser only
+  // allows in a secure context. The kiosk reaches us over http://localhost (already
+  // secure), but a computer reaches us over the LAN IP — so serve the SAME app over
+  // HTTPS too, using a self-signed cert if one is present. Everything else on the
+  // web (hub, Remote, Settings) stays on plain HTTP, so only Screen Cast meets the
+  // certificate warning. A publicly trusted cert is not an option: CAs don't issue
+  // them for private IPs or .local names. Without a cert we skip HTTPS: YouTube
+  // casting and the web pages are unaffected; only Screen Cast over the LAN needs
+  // it. Cert paths are overridable; defaults sit in <data dir>/.certs/.
   #maybeStartHttps() {
     const certPath = process.env.SHARE_CERT || dataPath('.certs', 'cert.pem');
     const keyPath = process.env.SHARE_KEY || dataPath('.certs', 'key.pem');
@@ -408,6 +438,7 @@ export default class Bridge extends EventEmitter {
       this.#httpsServer = https.createServer({ cert, key }, this.#app);
       this.#httpsServer.on('error', (err) => this.#logger.warn?.(`[bridge] https: ${err.message}`));
       this.#httpsServer.listen(httpsPort, () => {
+        this.#httpsPort = httpsPort;
         this.#logger.info?.(`[bridge] screen-share sender on https://<lan-ip>:${httpsPort}/share`);
       });
     } catch (err) {
@@ -432,6 +463,7 @@ export default class Bridge extends EventEmitter {
     if (this.#httpsServer) {
       await new Promise((r) => this.#httpsServer.close(r));
       this.#httpsServer = null;
+      this.#httpsPort = null;
     }
   }
 }

@@ -146,7 +146,7 @@ export function createTvBrowseApp(ctx) {
         fetch('/leanback/screen', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ screenId: msg.screenId, deviceId: msg.deviceId || '' }),
+          body: JSON.stringify({ screenId: msg.screenId, screenIdSecret: msg.screenIdSecret || '', deviceId: msg.deviceId || '' }),
         }).catch(() => {});
         return;
       case 'recs': {

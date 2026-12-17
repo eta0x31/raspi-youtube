@@ -108,6 +108,11 @@ export function buildAbout(ctx) {
   const bytes = row({ iconName: 'image', label: 'Saved log size', value: '–' });
   const clear = row({ iconName: 'trash', label: 'Delete saved logs', chevron: true,
     onActivate: () => ctx.push(confirmClear(ctx, render)) });
+  // Phone only: get the log file off the device to send it to whoever helps.
+  const download = row({ iconName: 'download', label: 'Download log file', value: '', chevron: true,
+    onActivate: () => downloadLog(download) });
+  const share = row({ iconName: 'share', label: 'Share log file', value: '', chevron: true,
+    onActivate: () => shareLog(ctx, share) });
 
   // Device
   const name = row({ iconName: 'cast', label: 'Cast name', value: ctx.state.device?.name || 'RaspiCast' });
@@ -118,7 +123,7 @@ export function buildAbout(ctx) {
     sectionLabel('System load'), cpu, mem, temp, load,
     sectionLabel('Peak this session'), pCpu, pMem, pTemp,
     sectionLabel('Uptime'), up, sess,
-    sectionLabel('Logs'), live, tag, persist, size, lines, bytes, clear,
+    sectionLabel('Logs'), live, tag, ...(onWeb ? [share, download] : []), persist, size, lines, bytes, clear,
     sectionLabel('Device'), name, addr, version,
   );
 
@@ -193,6 +198,141 @@ function confirmClear(ctx, onDone) {
     fm.setFocus(pref && items.includes(pref) ? pref : items[items.length - 1] || null);
   })(fm.focusFirst);
   return { el, fm };
+}
+
+// ---- Download / share the log file (web page only) --------------------------------
+// GET /api/system/logs/download returns the current log file as text. Download
+// works over the plain-HTTP settings page; sharing to WhatsApp & co. uses the Web
+// Share API, which only exists in a secure context — so over HTTP the Share row
+// offers to reopen Settings on the HTTPS listener (self-signed cert, one-time
+// warning) and lands straight back on About.
+
+async function fetchLogFile() {
+  const r = await fetch('/api/system/logs/download', { cache: 'no-store' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const name = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '')?.[1]
+    || 'raspicast-log.txt';
+  return new File([await r.blob()], name, { type: 'text/plain' });
+}
+
+function saveFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = Object.assign(document.createElement('a'), { href: url, download: file.name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+// Show a short status in a row's value slot, then restore it.
+function flash(r, text, restore, ms = 4000) {
+  r._setValue(text);
+  clearTimeout(r._flashT);
+  if (restore != null) r._flashT = setTimeout(() => r._setValue(restore), ms);
+}
+
+async function downloadLog(r) {
+  if (r._busy) return;
+  r._busy = true;
+  flash(r, 'Preparing …');
+  try {
+    const file = await fetchLogFile();
+    saveFile(file);
+    flash(r, `Saved · ${fmtBytes(file.size)}`, '');
+  } catch {
+    flash(r, 'Failed — try again', '');
+  } finally { r._busy = false; }
+}
+
+const canShareFiles = () => window.isSecureContext && typeof navigator.canShare === 'function';
+
+async function shareLog(ctx, r) {
+  const idle = '';
+  if (r._busy) return;
+  if (!canShareFiles()) {
+    if (window.isSecureContext) { downloadLog(r); return; } // no share sheet on this browser
+    // Plain-HTTP page → hop to the HTTPS page (navigating straight to its address,
+    // no redirect). If this phone already trusts the certificate, go right away.
+    r._busy = true;
+    flash(r, 'Opening …');
+    const url = await api('/config/secure-url').then((d) => d.url).catch(() => null);
+    r._busy = false;
+    if (!url) { downloadLog(r); return; } // no HTTPS on this device
+    if (await httpsTrusted(url)) { location.href = url; return; }
+    flash(r, idle);
+    ctx.push(secureHandOff(ctx, r, url));
+    return;
+  }
+  r._busy = true;
+  flash(r, 'Preparing …');
+  let file;
+  try {
+    file = await fetchLogFile();
+  } catch {
+    r._busy = false;
+    flash(r, 'Failed — try again', idle);
+    return;
+  }
+  r._busy = false;
+  const data = {
+    files: [file],
+    title: file.name,
+    text: `RaspiCast log from ${ctx.state.device?.name || 'RaspiCast'}`,
+  };
+  if (!navigator.canShare(data)) { saveFile(file); flash(r, 'Sharing not supported · saved', idle); return; }
+  try {
+    await navigator.share(data);
+    flash(r, 'Shared', idle);
+  } catch (err) {
+    if (err?.name === 'AbortError') { flash(r, idle); return; } // closed the share sheet
+    // NotAllowedError: the fetch outlived the tap's "user gesture" (slow Wi-Fi,
+    // Safari) — the file is ready now, so one more tap shares it right away.
+    if (err?.name === 'NotAllowedError') { flash(r, idle); ctx.push(shareReady(ctx, data, r)); return; }
+    saveFile(file);
+    flash(r, 'Sharing failed · saved instead', idle);
+  }
+}
+
+function shareReady(ctx, data, r) {
+  const el = dialog({
+    title: 'Log file ready',
+    body: `${data.files[0].name} · ${fmtBytes(data.files[0].size)}`,
+    actions: [
+      { iconName: 'share', label: 'Share', onActivate: () => {
+        ctx.pop();
+        navigator.share(data).then(() => flash(r, 'Shared', '')).catch(() => {});
+      } },
+      { label: 'Cancel', onActivate: () => ctx.pop() },
+    ],
+  });
+  return { el, fm: new FocusManager(el) };
+}
+
+// Does the browser already accept the HTTPS listener's self-signed certificate?
+// A no-cors request resolves (opaque) if the TLS handshake succeeds and rejects
+// if the certificate is refused. Static file, not gated.
+async function httpsTrusted(url) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    await fetch(`${new URL(url).origin}/ui/icons.js`, { mode: 'no-cors', cache: 'no-store', signal: ctl.signal });
+    return true;
+  } catch { return false; } finally { clearTimeout(t); }
+}
+
+function secureHandOff(ctx, r, url) {
+  const el = dialog({
+    title: 'Share needs the secure page',
+    body: 'Your phone can only share files from the secure (HTTPS) version of this page.\n\n' +
+      'The first time, it warns about the certificate. On iPhone, tap "Show Details" → ' +
+      '"visit this website". On Android, tap "Advanced" → "Proceed". Then tap "Share log file" again.',
+    actions: [
+      { iconName: 'lock', label: 'Open secure page', onActivate: () => { location.href = url; } },
+      { iconName: 'download', label: 'Download instead', onActivate: () => { ctx.pop(); downloadLog(r); } },
+      { label: 'Cancel', onActivate: () => ctx.pop() },
+    ],
+  });
+  return { el, fm: new FocusManager(el) };
 }
 
 // ---- Live log viewer --------------------------------------------------------------

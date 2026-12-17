@@ -6,8 +6,9 @@
 # but the Mac reaches it over the LAN IP — so the receiver serves the sender page
 # over HTTPS too (src/Bridge.js), which needs a cert. This makes one.
 #
-# The cert is self-signed, so the Mac shows a one-time warning: click
-# "Advanced" -> "proceed". Subject Alternative Names cover localhost,
+# The cert is self-signed, so the browser shows a one-time warning: click
+# "Advanced" -> "proceed". Only Screen Cast uses HTTPS; the hub, Remote and
+# Settings stay on plain HTTP, and /share over HTTP explains the warning first. Subject Alternative Names cover localhost,
 # raspicast.local and every current IPv4 so the common hosts match cleanly.
 #
 # Output: <data dir>/.certs/cert.pem + key.pem — the data dir is

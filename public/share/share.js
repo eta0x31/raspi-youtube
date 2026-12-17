@@ -6,8 +6,9 @@
 //
 // IMPORTANT: getDisplayMedia needs a secure context. This page works over
 // http://localhost (dev) or https:// (the Pi serves it over HTTPS with a
-// self-signed cert). Plain http://<lan-ip> will have navigator.mediaDevices
-// undefined — hence the guard below.
+// self-signed cert). Over plain http://<lan-ip> index.html shows the certificate
+// notice instead of the sender; the guard below covers browsers that can't share
+// at all (phones).
 
 const $ = (id) => document.getElementById(id);
 const shareBtn = $('share');
@@ -57,11 +58,13 @@ function setStatus(text, kind = '') {
   statusEl.innerHTML = kind === 'live' ? `<span class="dot"></span>${text}` : text;
 }
 
-// Secure-context guard: on plain http (non-localhost) screen capture is blocked.
+// Capability guard: no screen capture on plain http (non-localhost; index.html
+// shows the certificate notice then) nor in most mobile browsers.
 if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
   shareBtn.disabled = true;
-  setStatus('Screen sharing isn\'t available here — open this page over ' +
-    'https:// (or http://localhost).', 'err');
+  if (window.isSecureContext) {
+    setStatus('This browser can’t share its screen. Use Chrome, Edge, Firefox or Safari on a computer.', 'err');
+  }
 }
 
 // Prefer H.264 so the Raspberry Pi can hardware-decode the stream.

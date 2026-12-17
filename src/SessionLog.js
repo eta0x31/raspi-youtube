@@ -193,6 +193,25 @@ export default class SessionLog {
   /** Absolute path of the live log file (or null if disk logging is off). */
   get file() { return this.#fd != null ? this.#path(0) : null; }
 
+  /**
+   * What "the current log file" download (Settings → About → Logs) contains,
+   * oldest first: the live file, plus the previous chunk when the live one was
+   * rotated only moments ago (so a fresh rotation doesn't hand out a near-empty
+   * file). `files` is empty when nothing is on disk — then `ring` holds the
+   * in-memory lines instead (persisting off / unwritable dir).
+   * @param {number} [minBytes=256 KB] include raspicast.1.log below this size
+   * @returns {{ files: string[], ring: string[] | null }}
+   */
+  exportSources(minBytes = 256 * 1024) {
+    const size = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
+    const live = this.#path(0);
+    const liveSize = size(live);
+    const files = [];
+    if (liveSize >= 0 && liveSize < minBytes && size(this.#path(1)) > 0) files.push(this.#path(1));
+    if (liveSize > 0) files.push(live);
+    return files.length ? { files, ring: null } : { files: [], ring: this.#ring.slice() };
+  }
+
   /** All log files in the dir (rotating set + legacy per-session files). */
   listSessions() {
     try {

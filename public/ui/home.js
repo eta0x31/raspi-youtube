@@ -10,9 +10,10 @@ import { qrSvg } from './qrcode.js';
 
 const NET_LABEL = { wifi: 'Wi-Fi', lan: 'LAN', none: 'Not connected' };
 
-// Secure-context HTTPS port for the web hub (screen share needs getDisplayMedia,
-// which requires https). Must match Bridge's SHARE_HTTPS_PORT.
-const HTTPS_PORT = 8443;
+// The web hub (Remote, Settings, Screen Cast) runs over plain HTTP on the same
+// port as this kiosk page, so phones never meet a certificate warning. Only
+// Screen Cast switches to HTTPS, after a notice (see public/share/index.html).
+const hubOrigin = (ip) => `http://${ip}${location.port ? `:${location.port}` : ''}`;
 
 // App tiles shown bottom-right on the home screen (id = app manager id).
 const HOME_APPS = [
@@ -124,7 +125,7 @@ export function buildHome({ state, openSettings, openApp, nextBackground }) {
     // QR encodes the web hub using the IP (always resolvable on the LAN; no reliance
     // on mDNS from the phone) + the access code so the phone is logged straight in.
     if (connected && d.code) {
-      const url = `https://${d.ip}:${HTTPS_PORT}/go?code=${d.code}`;
+      const url = `${hubOrigin(d.ip)}/go?code=${d.code}`;
       qrFrame.innerHTML = qrSvg(url, { eclName: 'M', margin: 1, dark: '#0c0c0e', light: '#ffffff' });
     } else {
       qrFrame.textContent = '—';

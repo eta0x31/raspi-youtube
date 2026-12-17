@@ -61,3 +61,23 @@ test('sanitizeName', () => {
   assert.equal(sanitizeName('a'.repeat(50)).length, 32);
   assert.equal(sanitizeName(null), '');
 });
+
+test('exportSources: live file, previous chunk right after a rotation, ring when off', () => {
+  const dir = tmp();
+  const log = new SessionLog(dir, { maxBytes: 64 * 1024, keepFiles: 2 });
+  log.write('info', 'hello');
+  let s = log.exportSources();
+  assert.deepEqual(s.files.map((f) => path.basename(f)), ['raspicast.log']);
+  assert.equal(s.ring, null);
+  for (let i = 0; i < 70; i += 1) log.write('info', 'x'.repeat(1000)); // → one rotation
+  s = log.exportSources();
+  assert.deepEqual(s.files.map((f) => path.basename(f)), ['raspicast.1.log', 'raspicast.log']);
+  assert.deepEqual(log.exportSources(1).files.map((f) => path.basename(f)), ['raspicast.log']);
+  log.clear();
+  log.setEnabled(false);
+  fs.rmSync(path.join(dir, 'raspicast.log'), { force: true });
+  s = log.exportSources();
+  assert.deepEqual(s.files, []);
+  assert.ok(s.ring.some((l) => l.includes('logs cleared')));
+  log.close();
+});

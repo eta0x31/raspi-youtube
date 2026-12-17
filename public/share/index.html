@@ -18,6 +18,35 @@
           <span class="sub t-caption">Share your screen to <span id="target">RaspiCast</span></span>
         </div>
       </header>
+      <!-- Shown instead of the sender when this page is opened over plain HTTP from
+           another device: screen capture needs HTTPS, and the HTTPS listener uses a
+           self-signed certificate, so explain the browser warning before sending
+           the user there. -->
+      <section class="web-trust" id="trust" hidden>
+        <div class="ds-row web-notice" role="note">
+          <span class="lead"><i data-icon="lock"></i></span>
+          <span class="label-2">
+            <span class="t-body">Trust the certificate</span>
+            <span class="t-caption">
+              For technical reasons, browsers only allow screen sharing over a
+              secure (HTTPS) connection. RaspiCast secures it with its own
+              certificate, which your browser doesn’t know yet, so it will show a
+              security warning.
+            </span>
+          </span>
+        </div>
+        <ol class="web-steps t-caption">
+          <li>Tap <b>Open Screen Cast</b>.</li>
+          <li>On the warning, choose <b>Advanced</b> → <b>Proceed</b> (Chrome, Edge),
+            <b>Advanced</b> → <b>Accept the Risk</b> (Firefox) or
+            <b>Show Details</b> → <b>visit this website</b> (Safari).</li>
+          <li>Your browser remembers this. Screen Cast then opens directly.</li>
+        </ol>
+        <div class="web-stack">
+          <a class="ds-button primary t-body" id="open-share" href="/share/open"><i data-icon="monitor"></i><span>Open Screen Cast</span></a>
+          <div class="web-status err" id="trust-status"></div>
+        </div>
+      </section>
       <div class="web-seg" id="modes">
         <div class="ds-row mode sel" data-mode="movie" role="button">
           <span class="label-2"><span class="t-body">Movie</span><span class="t-caption">Best quality</span></span>
@@ -26,12 +55,12 @@
           <span class="label-2"><span class="t-body">Desktop</span><span class="t-caption">Lowest lag</span></span>
         </div>
       </div>
-      <div class="web-stack">
+      <div class="web-stack" id="sender">
         <button class="ds-button primary t-body" id="share"><i data-icon="monitor"></i><span>Share screen</span></button>
         <button class="ds-button t-body" id="stop" hidden>Stop sharing</button>
         <div class="web-status" id="status"></div>
       </div>
-      <p class="web-note">
+      <p class="web-note" id="sender-note">
         For sound, share a <b>browser tab</b> in Chrome or Edge and turn on
         “Share tab audio”. Most browsers can’t capture audio from the whole desktop.
       </p>
@@ -39,9 +68,34 @@
     <script type="module">
       import { icon } from '/ui/icons.js';
       document.querySelectorAll('[data-icon]').forEach((e) => e.replaceWith(icon(e.dataset.icon, e.className)));
-      // Back to the hub, keeping the access code if this page was opened with one.
+      const $ = (id) => document.getElementById(id);
       const code = new URLSearchParams(location.search).get('code');
-      if (code) document.getElementById('back').href = '/go?code=' + encodeURIComponent(code);
+      const withCode = (url) => (code ? `${url}?code=${encodeURIComponent(code)}` : url);
+      // Back to the hub, keeping the access code if this page was opened with one.
+      $('back').href = withCode('/go');
+
+      // Plain HTTP from another device: no screen capture here. Show the
+      // certificate notice and hand off to the HTTPS page instead.
+      const needsHttps = !window.isSecureContext;
+      if (needsHttps) {
+        ['modes', 'sender', 'sender-note'].forEach((id) => { $(id).hidden = true; });
+        $('trust').hidden = false;
+        $('open-share').href = withCode('/share/open');
+      }
+
+      fetch('/device').then((r) => r.json()).then((d) => {
+        if (needsHttps && !d?.httpsPort) {
+          // No certificate on the device: the HTTPS page isn't running.
+          const btn = $('open-share');
+          btn.removeAttribute('href');
+          btn.setAttribute('aria-disabled', 'true');
+          $('trust-status').textContent = 'Screen Cast isn’t available: RaspiCast has no certificate yet. Update or reinstall RaspiCast to create one.';
+        }
+        // Over HTTPS, "back" returns to the plain-HTTP hub, which has the cookie.
+        if (location.protocol === 'https:' && d?.httpPort) {
+          $('back').href = withCode(`http://${location.hostname}:${d.httpPort}/go`);
+        }
+      }).catch(() => {});
       fetch('/settings').then((r) => r.json()).then((s) => {
         if (s && s.accent) document.documentElement.setAttribute('data-accent', s.accent);
       }).catch(() => {});

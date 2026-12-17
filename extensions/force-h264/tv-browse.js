@@ -584,11 +584,13 @@
   // registers a phone's DIAL pairing code for this screen (src/receiver.js), so
   // "RaspiCast" in the phone's Cast menu connects to leanback directly. Leanback
   // creates the screen a few seconds after start → report on 'config' and every
-  // minute (the receiver ignores repeats). Only ids, never the lounge token.
+  // minute (the receiver ignores repeats). Never the lounge token; the screen id
+  // secret is needed since 2026-12-17 (register_pairing_code answers 403 without it)
+  // and only goes to the local receiver.
   function reportScreen() {
     const scr = lsJson('yt_mdx_screen');
     if (!scr?.screenId) return;
-    post({ type: 'screen', screenId: scr.screenId, deviceId: lsJson('mdx-device-id') || '' });
+    post({ type: 'screen', screenId: scr.screenId, screenIdSecret: scr.screenIdSecret || '', deviceId: lsJson('mdx-device-id') || '' });
   }
   setInterval(reportScreen, 60 * 1000);
   const text = (t) => t?.simpleText ?? (t?.runs || []).map((r) => r.text).join('') ?? '';
@@ -877,6 +879,32 @@
     },
     true
   );
+
+  // (3d) Play/pause key safety net. Right after a video starts, leanback's player
+  // sporadically ignores the remote's play/pause key once (it receives the trusted
+  // keydown but calls neither play() nor pause() — seen in 2 of 3 tries when
+  // pausing within the first seconds; the next press works). If the key had no
+  // effect after a moment, toggle the player ourselves. Leanback's own handling
+  // stays untouched whenever it works.
+  const PLAYPAUSE_KEYS = new Set(['MediaPlayPause', 'MediaPlay', 'MediaPause']);
+  window.addEventListener('keydown', (e) => {
+    if (!e.isTrusted || e.repeat || !PLAYPAUSE_KEYS.has(e.key) || !watchId()) return;
+    const v = videoEl();
+    if (!v || v.ended) return;
+    const wasPaused = v.paused;
+    const want = e.key === 'MediaPlay' ? 'play' : e.key === 'MediaPause' ? 'pause' : (wasPaused ? 'play' : 'pause');
+    setTimeout(() => {
+      const now = videoEl();
+      if (!now || now !== v || now.ended || now.paused !== wasPaused) return; // leanback handled it
+      if ((want === 'play') !== now.paused) return; // already in the wanted state
+      try {
+        const p = ytPlayer();
+        if (want === 'play') { p ? p.playVideo() : realPlay.call(now).catch(() => {}); }
+        else { p ? p.pauseVideo() : now.pause(); }
+      } catch {}
+      post({ type: 'log', msg: `[browse] play/pause key ignored by YouTube TV — ${want} done by RaspiCast` });
+    }, 500);
+  }, true);
 
   // (3b) Swallow "orphan" key-ups. The OK/BACK press that leaves the RaspiCast
   // player switches to this frame between keydown and keyup, so the keyup lands

@@ -52,6 +52,9 @@ const PATHS = {
     '<rect x="5" y="11" width="14" height="9" rx="2"/>' +
     '<path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+  share:
+    '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/>' +
+    '<path d="M8.2 10.8l7.6-4.4"/><path d="M8.2 13.2l7.6 4.4"/>',
   refresh:
     '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v5h-5"/>',
   // On-screen keyboard specials.

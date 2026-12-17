@@ -309,6 +309,23 @@ SESSION_FIXES.push(
                 __classPrivateFieldGet(this, _Session_screen, "f").id = storedMdxContext.screenId;`,
   },
   {
+    // Since 2026-12-17 register_pairing_code (DIAL launch from a phone) is
+    // rejected without the secret as well: 403 "Invalid or missing screen id secret".
+    name: 'DIAL pairing-code registration carries the screen id secret',
+    marker: '/*__RC_SECRET_REGPAIR_v1__*/',
+    find: `            'device_id': __classPrivateFieldGet(this, _Session_bindParams, "f").id
+        });
+        const url = URLS.REGISTER_PAIRING_CODE;`,
+    replace: `            'device_id': __classPrivateFieldGet(this, _Session_bindParams, "f").id
+        });
+        /*__RC_SECRET_REGPAIR_v1__*/
+        if (__classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret) {
+            params.set('screenIdSecret', __classPrivateFieldGet(this, _Session_bindParams, "f").screenIdSecret);
+            params.set('enforce_screen_id_secret_validation', 'true');
+        }
+        const url = URLS.REGISTER_PAIRING_CODE;`,
+  },
+  {
     name: 'the secret is stored with the screen id',
     marker: '/*__RC_SECRET_SAVE_v1__*/',
     find: '        screenId: __classPrivateFieldGet(this, _Session_screen, "f").id\n',
@@ -318,6 +335,74 @@ SESSION_FIXES.push(
 `,
   },
 );
+
+// --- DIAL app state while the YouTube TV app serves phones ----------------------
+// peer-dial reports YouTubeApp.state as the DIAL app state. In "YouTube TV only"
+// mode src/receiver.js stops the library's Lounge (no duplicate "RaspiCast"), so
+// DIAL said <state>stopped</state> even though the YouTube TV app is running. The
+// phone then pairs and starts the video but never leaves its "connecting" state
+// (no remote controls) and keeps re-launching. With `__rcDialRunning` set by the
+// receiver, DIAL reports "running" like a real TV.
+const DIAL_TARGET = path.join(
+  __dirname, '..', 'node_modules', 'yt-cast-receiver', 'dist', 'lib', 'dial', 'DialServer.js'
+);
+const DIAL_STATE_FIXES = [
+  {
+    name: 'DIAL reports "running" while the YouTube TV app serves phones',
+    marker: '/*__RC_DIAL_STATE_v1__*/',
+    find: `        getApp: (appName) => {
+            return apps[appName];
+        },`,
+    replace: `        getApp: (appName) => {
+            /*__RC_DIAL_STATE_v1__*/
+            const __rc_app = apps[appName];
+            if (__rc_app && __rc_app.__rcDialRunning && __rc_app.state !== 'running') {
+                return { state: 'running', pid: __rc_app.pid, allowStop: __rc_app.allowStop, additionalData: __rc_app.additionalData, namespaces: __rc_app.namespaces };
+            }
+            return __rc_app;
+        },`,
+  },
+];
+
+// --- Re-casting the same video ------------------------------------------------
+// setPlaylist only started playback when the queue's current video CHANGED. After
+// stopVideo (or the end of a video) that video is still "current", so casting it
+// again from the phone did nothing until the user pressed play. Also start it
+// when the player is stopped.
+const YTAPP_FIXES = [
+  {
+    // After stopVideo the stopped video stayed "current" in the queue. A phone that
+    // connected later was told it is nowPlaying, and YouTube's Lounge server merged
+    // it into the phone's NEW playlist (updatePlaylist [new1, OLD, new2]) — "next"
+    // then jumped to the old video. A real TV forgets the queue on stop; so do we
+    // (the same clearing the library does for a playlist without listId).
+    name: 'stopVideo from a phone clears the queue',
+    marker: '/*__RC_STOP_CLEARS_QUEUE_v1__*/',
+    find: `        case 'stopVideo': {
+            if (!isSessionActive)
+                return;
+            await __classPrivateFieldGet(this, _YouTubeApp_player, "f").stop(AID);
+            break;
+        }`,
+    replace: `        case 'stopVideo': {
+            if (!isSessionActive)
+                return;
+            await __classPrivateFieldGet(this, _YouTubeApp_player, "f").stop(AID);
+            /*__RC_STOP_CLEARS_QUEUE_v1__*/
+            await __classPrivateFieldGet(this, _YouTubeApp_player, "f").queue.updateByMessage({ name: 'updatePlaylist', payload: {} });
+            break;
+        }`,
+  },
+  {
+    name: 'setPlaylist plays the same video again when the player is stopped',
+    marker: '/*__RC_RECAST_SAME_v1__*/',
+    find: `            if (message.name === 'setPlaylist' && (stateBeforeSet.current?.id !== stateAfterSet.current?.id ||
+                stateBeforeSet.current?.context?.index !== stateAfterSet.current?.context?.index)) {`,
+    replace: `            if (message.name === 'setPlaylist' && (stateBeforeSet.current?.id !== stateAfterSet.current?.id ||
+                stateBeforeSet.current?.context?.index !== stateAfterSet.current?.context?.index ||
+                /*__RC_RECAST_SAME_v1__*/ (stateAfterSet.current && __classPrivateFieldGet(this, _YouTubeApp_player, "f").status === PLAYER_STATUSES.STOPPED))) {`,
+  },
+];
 
 // Apply marker-guarded, exactly-once text replacements to one library file.
 function patchFile(target, fixes, check) {
@@ -350,6 +435,8 @@ function patchSession() {
   patchFile(SESSION_TARGET, SESSION_FIXES, /^import \{[^}]*\bSTATUSES\b[^}]*\} from '\.\.\/Constants\.js';/m);
   patchFile(BIND_TARGET, BIND_SECRET_FIXES);
   patchFile(PAIRING_TARGET, PAIRING_SECRET_FIXES);
+  patchFile(DIAL_TARGET, DIAL_STATE_FIXES);
+  patchFile(TARGET, YTAPP_FIXES);
 }
 
 function main() {

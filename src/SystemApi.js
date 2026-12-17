@@ -6,10 +6,14 @@
 //   GET  /api/system/stats          load/memory/temp now + session peaks, uptime,
 //                                   log-file stats, cast name
 //   GET  /api/system/logs?after=N   ring-buffer lines with seq > N (live log view)
+//   GET  /api/system/logs/download  the current log file as a .txt attachment
 //   POST /api/system/logging        { enabled?, maxMB? }  persist on/off, file size cap
 //   POST /api/system/logging/clear  delete all stored log files
 //   POST /api/system/tag            { tag }  write a "LOG TAG #NN" marker line
 //   POST /api/system/name           { name } rename the cast target (restarts DIAL/Lounge)
+
+import fs from 'node:fs';
+import path from 'node:path';
 
 export const LOG_SIZE_OPTIONS_MB = [1, 2, 5, 10, 20];
 
@@ -48,6 +52,42 @@ export function registerSystemRoutes(app, { monitor, audio, sessionLog, store, g
   app.get('/api/system/logs', (req, res) => {
     const limit = Math.min(2000, Number(req.query.limit) || 400);
     res.json(sessionLog.since(Number(req.query.after) || 0, limit));
+  });
+
+  // The current log file as a plain-text download (phone: Download / Share to
+  // WhatsApp & co.). `.txt`, not `.log`: share targets and phones only accept
+  // well-known file types. Streamed, since a file can be up to 20 MB.
+  app.get('/api/system/logs/download', async (_req, res) => {
+    const d = new Date(); // Pi local time — matches what the person sending it sees
+    const p2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
+    const { files, ring } = sessionLog.exportSources();
+    res.set({
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Disposition': `attachment; filename="raspicast-log-${stamp}.txt"`,
+      'Cache-Control': 'no-store',
+    });
+    res.write(`# RaspiCast ${version} · ${getName()} · exported ${new Date().toISOString()}\n` +
+      `# ${monitor.summary()}\n`);
+    if (ring) {
+      res.write('# (saving logs to disk is off — in-memory log only)\n');
+      res.end(ring.join('\n') + '\n');
+    } else {
+      try {
+        for (const f of files) {
+          await new Promise((resolve, reject) => {
+            const s = fs.createReadStream(f);
+            s.on('error', reject);
+            s.on('end', resolve);
+            s.pipe(res, { end: false });
+          });
+        }
+      } catch (err) {
+        res.write(`\n# (log export interrupted: ${err.message})\n`);
+      }
+      res.end();
+    }
+    log.info(`[system] log file exported (${files.length ? files.map((f) => path.basename(f)).join(' + ') : 'memory'})`);
   });
 
   app.post('/api/system/logging', (req, res) => {

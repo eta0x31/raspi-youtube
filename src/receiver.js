@@ -331,19 +331,23 @@ async function main() {
   // for LEANBACK's screen, so the phone connects to the YouTube TV player directly
   // — the way a real smart TV pairs — instead of to yt-cast-receiver's Lounge.
   // Any failure returns false and the library pairs the phone as before.
-  let leanbackScreen = null; // { screenId, deviceId, at }
+  let leanbackScreen = null; // { screenId, screenIdSecret, deviceId, at }
   bridge.extend((app) => app.post('/leanback/screen', (req, res) => {
-    const { screenId, deviceId } = req.body || {};
+    const { screenId, screenIdSecret, deviceId } = req.body || {};
     if (typeof screenId !== 'string' || !/^[\w-]{16,200}$/.test(screenId)) return res.sendStatus(400);
-    const changed = leanbackScreen?.screenId !== screenId;
-    leanbackScreen = { screenId, deviceId: typeof deviceId === 'string' ? deviceId.slice(0, 100) : '', at: Date.now() };
-    if (changed) log.info(`[dial→tv] YouTube TV screen known: ${screenId.slice(0, 10)}…`);
+    const secret = typeof screenIdSecret === 'string' && /^[\w+/=.-]{1,300}$/.test(screenIdSecret) ? screenIdSecret : '';
+    const changed = leanbackScreen?.screenId !== screenId || leanbackScreen?.screenIdSecret !== secret;
+    leanbackScreen = { screenId, screenIdSecret: secret, deviceId: typeof deviceId === 'string' ? deviceId.slice(0, 100) : '', at: Date.now() };
+    if (changed) log.info(`[dial→tv] YouTube TV screen known: ${screenId.slice(0, 10)}… (${secret ? 'with' : 'WITHOUT'} screen id secret)`);
     res.sendStatus(204);
   }));
   player.__rcDialLaunch = async (pairingCode, theme) => {
     if (settings.get().playerMode !== 'native') return false;
     if (!leanbackScreen) {
       log.warn('[dial→tv] phone pairing, but the YouTube TV screen is not known yet — pairing with RaspiCast\'s receiver');
+      // The library pairs the phone itself → its Lounge must be running (right
+      // after boot it is being switched off at this very moment).
+      await setLounge(true, 'fallback pairing with RaspiCast\'s receiver (YouTube TV screen not known yet)');
       return false;
     }
     const body = new URLSearchParams({
@@ -354,6 +358,11 @@ async function main() {
       screen_name: deviceName,
       device_id: leanbackScreen.deviceId,
     });
+    // Required since 2026-12-17: without it YouTube answers 403 "Invalid or missing screen id secret".
+    if (leanbackScreen.screenIdSecret) {
+      body.set('screenIdSecret', leanbackScreen.screenIdSecret);
+      body.set('enforce_screen_id_secret_validation', 'true');
+    }
     try {
       const r = await fetch('https://www.youtube.com/api/lounge/pairing/register_pairing_code', { method: 'POST', body });
       const text = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
@@ -389,6 +398,9 @@ async function main() {
       try { rxStatus = receiver?.status; } catch { return; } // not created yet (boot)
       const app = player.__rcYoutubeApp;
       if (!app || rxStatus !== 'running') return;
+      // DIAL app state (scripts/patch-ytcr.js): "running" while the YouTube TV app
+      // serves phones, otherwise the phone never shows its remote controls.
+      app.__rcDialRunning = !on;
       if (on && app.state === 'stopped') {
         log.info(`[dial→tv] RaspiCast receiver Lounge ON (${reason})`);
         try { await app.start(); } catch (err) { log.warn(`[dial→tv] Lounge start failed: ${err?.message || err}`); }

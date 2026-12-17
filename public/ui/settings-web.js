@@ -11,6 +11,7 @@
 import { buildSettingsRoot } from './settings.js';
 import { PALETTES, DEFAULTS } from './settings-schema.js';
 import { createLogTag } from './logtag.js';
+import { buildAbout } from './about.js';
 
 const ARROW_DIR = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 const OK_KEYS = new Set(['Enter', 'NumpadEnter', ' ', 'Spacebar']);
@@ -181,6 +182,12 @@ async function boot() {
   } catch { /* defaults */ }
   applyAccent(state.settings.accent);
   push(buildSettingsRoot(ctx));
+  // `#about` deep link: the hand-off to the HTTPS page (Share log file) lands
+  // straight back on About. Drop the fragment so a reload starts at the root.
+  if (location.hash === '#about') {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    push(buildAbout(ctx));
+  }
 }
 
 boot();

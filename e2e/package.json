@@ -1,0 +1,19 @@
+{
+  "name": "raspicast-e2e",
+  "private": true,
+  "description": "End-to-end tests against a real RaspiCast device (see README.md)",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:cast": "playwright test tests/70-cast.spec.mjs",
+    "test:ui": "playwright test tests/20-kiosk-menu.spec.mjs tests/30-tv-settings.spec.mjs",
+    "test:web": "playwright test tests/10-access-gate.spec.mjs tests/40-web-settings.spec.mjs tests/50-remote.spec.mjs tests/60-screenshare.spec.mjs",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

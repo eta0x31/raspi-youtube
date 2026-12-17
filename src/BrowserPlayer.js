@@ -332,10 +332,13 @@ export default class BrowserPlayer extends Player {
 
   async doStop() {
     // Defer going idle so a cast *switch* (stop immediately followed by a new
-    // play) is seamless and doesn't bounce playback back to the phone.
+    // play) is seamless and doesn't bounce playback back to the phone. Pause right
+    // away though: "Stop" on the phone must not leave the video running for the
+    // whole grace period (a following play replaces it anyway).
     this.#cancelDeferredIdle();
     this.#stopHeartbeat();
     this.#streaming = false;
+    this.#bridge.send({ type: 'pause' });
     this.#idleTimer = setTimeout(() => {
       this.#idleTimer = null;
       this.#goIdle();
