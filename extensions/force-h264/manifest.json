@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RaspiCast Tweaks (bare player + H.264 + ad-skip + TV browse)",
-  "version": "1.20",
+  "version": "1.21",
   "description": "Strip YouTube's native player UI (RaspiCast draws its own), force H.264 so the Pi 4 hardware-decodes (V4L2), skip in-player ads, and auto-accept GDPR cookie consent so the embed player initialises without a kiosk-blocking overlay. Also hosts the Browse app: youtube.com/tv embedded as a video picker that hands picks to the RaspiCast player.",
   "permissions": [
     "cookies",

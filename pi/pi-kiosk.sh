@@ -60,6 +60,58 @@ if command -v wlrctl >/dev/null 2>&1; then
 ) &
 fi
 
+# --- Output resolution cap (max Full HD) -------------------------------------
+# cage/wlroots always takes the TV's "preferred" mode and ignores video= on the
+# kernel cmdline. On a 4K TV that is typically 3840x2160 @ 30 Hz: Chromium then
+# composites every frame at 4K (≈4× the GPU work) and 24/25/60 fps video judders
+# on the 30 Hz refresh. Measured 2026-12-20 (Pi 4, Mi TV): 4K30 → visible stutter;
+# 1080p60 → 0 dropped frames, ~12 % CPU. So pick the best mode ≤ 1920x1080 (the
+# highest refresh ≤ 60 Hz) via wlr-randr, and re-check every 10 s because a TV
+# hotplug (TV off/on, input switch) makes wlroots fall back to the preferred mode.
+# Override: RASPICAST_MAX_HEIGHT (e.g. 720) in /etc/raspicast/raspicast.env.
+MAX_H="${RASPICAST_MAX_HEIGHT:-1080}"
+if command -v wlr-randr >/dev/null 2>&1; then
+(
+  for _ in $(seq 1 60); do
+    WD=""
+    for s in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+      case "$s" in *.lock) continue ;; esac
+      [ -S "$s" ] && { WD="$(basename "$s")"; break; }
+    done
+    [ -n "${WD:-}" ] && break
+    sleep 1
+  done
+  [ -n "${WD:-}" ] || exit 0
+  export WAYLAND_DISPLAY="$WD"
+  while sleep 2; do
+    # One line per enabled output whose current mode is over the cap:
+    # "<output> <best WxH> <refresh>" (best = tallest mode ≤ MAX_H, then highest
+    # refresh ≤ 61 Hz; interlaced modes are not listed by wlr-randr).
+    wlr-randr 2>/dev/null | awk -v max="$MAX_H" '
+      function flush() {
+        if (out != "" && enabled && cur_h > max && best != "") print out, best, best_r
+      }
+      /^[^ ]/ { flush(); out = $1; enabled = 1; cur_h = 0; best = ""; best_h = 0; best_r = 0; next }
+      /^  Enabled: no/ { enabled = 0 }
+      /^    [0-9]+x[0-9]+ px,/ {
+        split($1, wh, "x"); h = wh[2] + 0; r = $3 + 0
+        if ($0 ~ /current/) cur_h = h
+        if (h <= max && r <= 61 && (h > best_h || (h == best_h && r > best_r))) {
+          best = $1; best_h = h; best_r = r
+        }
+      }
+      END { flush() }' |
+    while read -r out mode rate; do
+      if wlr-randr --output "$out" --mode "${mode}@${rate}Hz" >/dev/null 2>&1 ||
+         wlr-randr --output "$out" --mode "$mode" >/dev/null 2>&1; then
+        echo "[kiosk] $out capped to ${mode}@${rate}Hz (max ${MAX_H}p)"
+      fi
+    done
+    sleep 8
+  done
+) &
+fi
+
 EXTRA=()
 if [[ -f "$FLAGS_FILE" ]]; then
   while IFS= read -r line; do

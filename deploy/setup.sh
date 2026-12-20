@@ -65,11 +65,11 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -o Dpkg::Progress-Fancy=0
 # cage (wlroots kiosk compositor) + Xwayland (cage aborts without it), Pi-OS
 # Chromium WITH rpi-chromium-mods (the V4L2 H.264 decode patches), seatd for
-# DRM/input access, Plymouth for the splash, cec-utils + ir-keytable for the TV
+# DRM/input access, wlr-randr to cap the HDMI mode at 1080p (pi-kiosk.sh), Plymouth for the splash, cec-utils + ir-keytable for the TV
 # remote, openssl for the screen-share certificate, alsa-utils (arecord) for the
 # voice-input microphone.
 apt-get install -y --no-install-recommends -o Dpkg::Progress-Fancy=0 \
-  cage xwayland seatd wlrctl \
+  cage xwayland seatd wlrctl wlr-randr \
   chromium chromium-common rpi-chromium-mods \
   plymouth plymouth-themes plymouth-label \
   cec-utils v4l-utils ir-keytable alsa-utils \

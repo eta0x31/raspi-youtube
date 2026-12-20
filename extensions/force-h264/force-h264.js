@@ -22,7 +22,7 @@
   const origMSE = window.MediaSource && MediaSource.isTypeSupported;
   if (origMSE) {
     MediaSource.isTypeSupported = function (mime) {
-      if (typeof mime === 'string' && BLOCK.test(mime)) return false;
+      if (typeof mime === 'string' && (BLOCK.test(mime) || mimeOverCap(mime))) return false;
       return origMSE.call(MediaSource, mime);
     };
   }
@@ -55,9 +55,20 @@
     const o = JSON.parse(localStorage.getItem('raspicast-video-cap') || 'null');
     if (o && typeof o === 'object') CAP = Object.assign(CAP, o);
   } catch (_e) { /* storage blocked */ }
-  const overCap = (v) => !!v && (
+  // Hard ceiling: never more than Full HD, whatever the override says. Above
+  // 1080p there are only VP9/AV1 streams anyway (software decode on the Pi).
+  CAP.maxHeight = Math.min(Number(CAP.maxHeight) || 1080, 1080);
+  CAP.hfrMaxHeight = Math.min(Number(CAP.hfrMaxHeight) || 0, CAP.maxHeight);
+  // YouTube also probes MediaSource.isTypeSupported('video/mp4; codecs="…";
+  // width=3840; height=2160; framerate=30') — refuse those over the cap too.
+  function mimeOverCap(mime) {
+    const h = /(?:^|;)\s*height=(\d+)/i.exec(mime);
+    const f = /(?:^|;)\s*framerate=([\d.]+)/i.exec(mime);
+    return overCap({ height: h ? +h[1] : 0, framerate: f ? +f[1] : 0 });
+  }
+  function overCap(v) { return !!v && (
     (v.height > CAP.maxHeight) || (v.framerate > 31 && v.height > CAP.hfrMaxHeight)
-  );
+  ); }
 
   // Newer path used by some players.
   if (window.navigator && navigator.mediaCapabilities && navigator.mediaCapabilities.decodingInfo) {
